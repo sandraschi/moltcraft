@@ -2,7 +2,7 @@ use crate::shell::{AppLocale, Page};
 use craft_ai_ui::LlmSettingsPanel;
 use craft_biz_ui::skins::{skin_settings_card, SkinState};
 use eframe::egui;
-use moltcraft_core::{Command, Ctx};
+use moltcraft_core::{dispatch, Command, Ctx, default_data_dir};
 use serde_json::Value;
 
 #[derive(Default)]
@@ -12,6 +12,53 @@ pub struct UiCache {
     pub last_queue: Option<Value>,
     pub last_inspire: Option<Value>,
     pub status_line: String,
+}
+
+#[derive(Default)]
+pub struct QueueUiState {
+    pub selected_id: i64,
+    pub verify_answer: String,
+}
+
+#[derive(Default)]
+pub struct MoltbookUiState {
+    pub live_sends: bool,
+    pub verify_answer: String,
+    pub verify_draft_id: i64,
+}
+
+pub struct SettingsDraw<'a> {
+    pub locale: AppLocale,
+    pub cache: &'a mut UiCache,
+    pub ctx: &'a Ctx,
+    pub skin: &'a mut SkinState,
+    pub llm: &'a mut LlmSettingsPanel,
+    pub tab: &'a mut usize,
+    pub moltbook: &'a mut MoltbookUiState,
+    pub demo_on_next_launch: &'a mut bool,
+    pub on_save_demo_flag: &'a mut bool,
+}
+
+fn bus_status(v: &Value) -> String {
+    if let Some(e) = v.get("error").and_then(Value::as_str) {
+        return format!("Error: {e}");
+    }
+    if v.get("dry_run").and_then(Value::as_bool) == Some(true) {
+        return "Dry-run send recorded (live sends off).".into();
+    }
+    if v.get("needs_verification").and_then(Value::as_bool) == Some(true) {
+        return "Send paused: human verification required.".into();
+    }
+    "Command ok.".into()
+}
+
+fn run_bus(ctx: &Ctx, cmd: Command, cache: &mut UiCache) {
+    let v = dispatch(ctx, cmd);
+    cache.status_line = bus_status(&v);
+}
+
+fn refresh_queue_cache(ctx: &Ctx, cache: &mut UiCache) {
+    cache.last_queue = Some(refresh_queue(ctx));
 }
 
 pub fn refresh_feed(ctx: &Ctx) -> Value {
@@ -44,65 +91,188 @@ fn ok_label(v: &Value) -> &'static str {
     }
 }
 
-pub fn central_page(ui: &mut egui::Ui, page: Page, locale: AppLocale, cache: &UiCache) {
+pub fn central_page(
+    ui: &mut egui::Ui,
+    page: Page,
+    locale: AppLocale,
+    cache: &mut UiCache,
+    ctx: &Ctx,
+    queue_ui: &mut QueueUiState,
+) {
     match page {
         Page::Feed => feed_view(ui, locale, cache),
         Page::Budget => budget_view(ui, locale, cache),
-        Page::Queue => queue_view(ui, locale, cache),
+        Page::Queue => queue_view(ui, locale, cache, ctx, queue_ui),
         Page::Inspirations => inspire_view(ui, locale, cache),
         Page::Settings => {
-            ui.label("Settings render from main (appearance + LLM tabs).");
+            ui.label("Settings render from main (appearance + LLM + Moltbook tabs).");
         }
     }
 }
 
-pub fn settings_page(
-    ui: &mut egui::Ui,
-    locale: AppLocale,
-    cache: &UiCache,
-    skin: &mut SkinState,
-    llm: &mut LlmSettingsPanel,
-    tab: &mut usize,
-) {
-    ui.heading(Page::Settings.label(locale));
-    ui.label(format!("UI language: {}", locale.label()));
+pub fn settings_page(ui: &mut egui::Ui, draw: &mut SettingsDraw<'_>) {
+    ui.heading(Page::Settings.label(draw.locale));
+    ui.label(format!("UI language: {}", draw.locale.label()));
     ui.horizontal_wrapped(|ui| {
         let labels = ["Appearance", "Moltbook", "LLM"];
         for (i, name) in labels.iter().enumerate() {
-            if ui.selectable_label(*tab == i, *name).clicked() {
-                *tab = i;
+            if ui.selectable_label(*draw.tab == i, *name).clicked() {
+                *draw.tab = i;
             }
         }
     });
     ui.separator();
-    match *tab {
+    match *draw.tab {
         0 => {
-            skin_settings_card(ui, skin);
+            skin_settings_card(ui, draw.skin);
             ui.add_space(8.0);
-            ui.label(if locale == AppLocale::Deutsch {
+            ui.label(if draw.locale == AppLocale::Deutsch {
                 "Skins werden in %LOCALAPPDATA%\\moltcraft\\skin.json gespeichert."
             } else {
                 "Skins persist under %LOCALAPPDATA%\\moltcraft\\skin.json."
             });
         }
-        1 => moltbook_settings(ui, locale),
-        _ => llm.show(ui),
+        1 => moltbook_settings(
+            ui,
+            draw.locale,
+            draw.cache,
+            draw.ctx,
+            draw.moltbook,
+            draw.demo_on_next_launch,
+            draw.on_save_demo_flag,
+        ),
+        _ => draw.llm.show(ui),
     }
     ui.separator();
     ui.label("Last bus status:");
-    let mut text = cache.status_line.clone();
+    let mut text = draw.cache.status_line.clone();
     ui.add(egui::TextEdit::multiline(&mut text).interactive(false));
 }
 
-fn moltbook_settings(ui: &mut egui::Ui, locale: AppLocale) {
+fn moltbook_settings(
+    ui: &mut egui::Ui,
+    locale: AppLocale,
+    cache: &mut UiCache,
+    ctx: &Ctx,
+    state: &mut MoltbookUiState,
+    demo_on_next_launch: &mut bool,
+    on_save_demo_flag: &mut bool,
+) {
     ui.heading("Moltbook connection");
+    let data_dir = default_data_dir();
+    ui.monospace(format!("Data: {}", data_dir.display()));
     ui.label(if locale == AppLocale::Deutsch {
-        "Live-Modus: API-Schluessel in credentials.json oder MOLTBOOK_API_KEY. Kein Auto-Senden in v0.1."
+        "API-Schluessel: credentials.json oder MOLTBOOK_API_KEY (niemals in Logs)."
     } else {
-        "Live mode: API key in credentials.json or MOLTBOOK_API_KEY. No auto-send in v0.1."
+        "API key: credentials.json or MOLTBOOK_API_KEY (never logged)."
     });
-    ui.label("Verification challenges surface here for human action only (not implemented in GUI yet).");
-    ui.label("Demo mode ignores network; toggle on next launch via ui.json demo flag.");
+
+    if ui.checkbox(demo_on_next_launch, "Demo fixtures on next launch (ui.json)").changed() {
+        *on_save_demo_flag = true;
+    }
+    ui.label(if locale == AppLocale::Deutsch {
+        "Demo-Modus blockiert Live-Senden. Neustart nach Aenderung."
+    } else {
+        "Demo mode blocks live sends. Restart the app after changing demo flag."
+    });
+
+    ui.separator();
+    let st = dispatch(ctx, Command::Status);
+    state.live_sends = st.get("live_sends").and_then(Value::as_bool) == Some(true);
+    if ui.button("Refresh connection status").clicked() {
+        cache.status_line = bus_status(&st);
+    }
+    ui.label(format!(
+        "Mode: {} | api_key: {} | kill: {} | live_sends: {}",
+        if st.get("demo").and_then(Value::as_bool) == Some(true) {
+            "demo"
+        } else {
+            "live-capable"
+        },
+        st.get("api_key").and_then(Value::as_str).unwrap_or("-"),
+        st.get("killed").and_then(Value::as_bool) == Some(true),
+        st.get("live_sends").and_then(Value::as_bool) == Some(true),
+    ));
+
+    ui.horizontal(|ui| {
+        let mut live = state.live_sends;
+        if ui
+            .checkbox(&mut live, "Allow live Moltbook sends (human-approved drafts only)")
+            .changed()
+        {
+            run_bus(ctx, Command::SetLive { on: live }, cache);
+            state.live_sends = live;
+        }
+    });
+    ui.label(if locale == AppLocale::Deutsch {
+        "Send bleibt Dry-Run solange live_sends aus ist. Freigabe per Draft-Warteschlange."
+    } else {
+        "Send stays dry-run while live_sends is off. Approve drafts on the Queue page first."
+    });
+
+    ui.separator();
+    ui.heading("Human verification");
+    ui.label(if locale == AppLocale::Deutsch {
+        "moltcraft loest keine Challenges. Antwort selbst eingeben."
+    } else {
+        "moltcraft never auto-solves challenges. Enter your answer below."
+    });
+    pending_verification_panel(
+        ui,
+        cache,
+        ctx,
+        &mut state.verify_draft_id,
+        &mut state.verify_answer,
+    );
+}
+
+fn pending_verification_panel(
+    ui: &mut egui::Ui,
+    cache: &mut UiCache,
+    ctx: &Ctx,
+    draft_id: &mut i64,
+    answer: &mut String,
+) {
+    if cache.last_queue.is_none() {
+        refresh_queue_cache(ctx, cache);
+    }
+    ui.horizontal(|ui| {
+        ui.label("Draft id:");
+        ui.add(egui::DragValue::new(draft_id).speed(1));
+    });
+    if let Some(v) = &cache.last_queue {
+        if let Some(items) = v.get("items").and_then(Value::as_array) {
+            for item in items {
+                let id = item.get("id").and_then(Value::as_i64).unwrap_or(-1);
+                let status = item.get("status").and_then(Value::as_str).unwrap_or("");
+                if status != "pending_verification" {
+                    continue;
+                }
+                ui.separator();
+                ui.label(format!("Draft #{id} awaits verification"));
+                if let Some(ch) = item
+                    .get("verification_challenge")
+                    .and_then(Value::as_str)
+                {
+                    ui.label("Challenge:");
+                    ui.monospace(ch);
+                }
+            }
+        }
+    }
+    ui.label("Your answer:");
+    ui.text_edit_singleline(answer);
+    if ui.button("Submit verification answer").clicked() {
+        run_bus(
+            ctx,
+            Command::Verify {
+                id: *draft_id,
+                answer: answer.clone(),
+            },
+            cache,
+        );
+        refresh_queue_cache(ctx, cache);
+    }
 }
 
 fn feed_view(ui: &mut egui::Ui, locale: AppLocale, cache: &UiCache) {
@@ -147,20 +317,94 @@ fn budget_view(ui: &mut egui::Ui, locale: AppLocale, cache: &UiCache) {
     );
 }
 
-fn queue_view(ui: &mut egui::Ui, locale: AppLocale, cache: &UiCache) {
+fn queue_view(
+    ui: &mut egui::Ui,
+    locale: AppLocale,
+    cache: &mut UiCache,
+    ctx: &Ctx,
+    state: &mut QueueUiState,
+) {
     ui.heading(Page::Queue.label(locale));
-    ui.label("Approve and send drafts from the CLI or MCP in v0.1; the table lists local rows.");
-    let Some(v) = &cache.last_queue else {
+    ui.label(&cache.status_line);
+    ui.horizontal(|ui| {
+        if ui.button("Refresh queue").clicked() {
+            refresh_queue_cache(ctx, cache);
+        }
+        ui.label("Approve, send (dry-run or live), or submit verification answers.");
+    });
+    let Some(v) = cache.last_queue.clone() else {
         ui.label("No queue snapshot yet.");
         return;
     };
-    let mut text = serde_json::to_string_pretty(v).unwrap_or_else(|_| "{}".into());
-    ui.add(
-        egui::TextEdit::multiline(&mut text)
-            .font(egui::TextStyle::Monospace)
-            .desired_rows(12)
-            .interactive(false),
-    );
+    let Some(items) = v.get("items").and_then(Value::as_array) else {
+        ui.label("Queue response had no items.");
+        return;
+    };
+    if items.is_empty() {
+        ui.label("Queue is empty.");
+        return;
+    }
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        for item in items {
+            let id = item.get("id").and_then(Value::as_i64).unwrap_or(0);
+            let status = item.get("status").and_then(Value::as_str).unwrap_or("-");
+            let kind = item.get("kind").and_then(Value::as_str).unwrap_or("-");
+            let body = item.get("body").and_then(Value::as_str).unwrap_or("");
+            let preview = if body.len() > 120 {
+                format!("{}...", &body[..120])
+            } else {
+                body.to_string()
+            };
+            ui.separator();
+            ui.horizontal(|ui| {
+                let selected = state.selected_id == id;
+                if ui.selectable_label(selected, format!("#{id}")).clicked() {
+                    state.selected_id = id;
+                }
+                ui.label(status);
+                ui.label(kind);
+            });
+            ui.label(preview);
+            ui.horizontal(|ui| {
+                if ui.button("Approve").clicked() {
+                    run_bus(ctx, Command::QueueApprove { id }, cache);
+                    refresh_queue_cache(ctx, cache);
+                }
+                if ui.button("Reject").clicked() {
+                    run_bus(ctx, Command::QueueReject { id }, cache);
+                    refresh_queue_cache(ctx, cache);
+                }
+                if ui.button("Send").clicked() {
+                    run_bus(ctx, Command::Send { id }, cache);
+                    refresh_queue_cache(ctx, cache);
+                }
+            });
+            if status == "pending_verification" {
+                if let Some(ch) = item
+                    .get("verification_challenge")
+                    .and_then(Value::as_str)
+                {
+                    ui.label("Challenge (solve yourself):");
+                    ui.monospace(ch);
+                }
+                state.selected_id = id;
+                ui.horizontal(|ui| {
+                    ui.text_edit_singleline(&mut state.verify_answer);
+                    if ui.button("Verify").clicked() {
+                        run_bus(
+                            ctx,
+                            Command::Verify {
+                                id,
+                                answer: state.verify_answer.clone(),
+                            },
+                            cache,
+                        );
+                        refresh_queue_cache(ctx, cache);
+                    }
+                });
+            }
+        }
+    });
 }
 
 fn inspire_view(ui: &mut egui::Ui, locale: AppLocale, cache: &UiCache) {

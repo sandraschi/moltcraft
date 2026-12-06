@@ -60,7 +60,7 @@ cargo run -p moltcraft-mcp -- --demo exec --command "{\"cmd\":\"queue_list\"}"
 
 ## Planned Extensions
 
-- GUI draft approve/send; verification challenge surface
+- Git-pinned `craft-ai-ui` / `craft-biz-ui` for standalone clones
 - Live Moltbook feed (non-demo) with human verification UI
 - Draft approve/send from the GUI (today: CLI/MCP path)
 - Bundled `skills/*/SKILL.md` for Inugami workflows

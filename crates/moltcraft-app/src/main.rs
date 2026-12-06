@@ -88,6 +88,9 @@ struct MoltCraftApp {
     shortcuts_open: bool,
     palette_open: bool,
     chat_goto_settings: bool,
+    queue_ui: views::QueueUiState,
+    moltbook_ui: views::MoltbookUiState,
+    save_demo_flag: bool,
 }
 
 impl MoltCraftApp {
@@ -122,6 +125,9 @@ impl MoltCraftApp {
             shortcuts_open: false,
             palette_open: false,
             chat_goto_settings: false,
+            queue_ui: views::QueueUiState::default(),
+            moltbook_ui: views::MoltbookUiState::default(),
+            save_demo_flag: false,
         })
     }
 
@@ -295,16 +301,31 @@ impl MoltCraftApp {
                 self.cache.last_queue = Some(views::refresh_queue(&self.ctx));
             }
             if self.page == Page::Settings {
-                views::settings_page(
-                    ui,
-                    self.locale,
-                    &self.cache,
-                    &mut self.skin,
-                    &mut self.llm,
-                    &mut self.settings_tab,
-                );
+                let mut settings = views::SettingsDraw {
+                    locale: self.locale,
+                    cache: &mut self.cache,
+                    ctx: &self.ctx,
+                    skin: &mut self.skin,
+                    llm: &mut self.llm,
+                    tab: &mut self.settings_tab,
+                    moltbook: &mut self.moltbook_ui,
+                    demo_on_next_launch: &mut self.persist.demo,
+                    on_save_demo_flag: &mut self.save_demo_flag,
+                };
+                views::settings_page(ui, &mut settings);
+                if self.save_demo_flag {
+                    save_persist(&self.persist);
+                    self.save_demo_flag = false;
+                }
             } else {
-                views::central_page(ui, self.page, self.locale, &self.cache);
+                views::central_page(
+                    ui,
+                    self.page,
+                    self.locale,
+                    &mut self.cache,
+                    &self.ctx,
+                    &mut self.queue_ui,
+                );
             }
         });
 
