@@ -1,6 +1,6 @@
 # moltcraft HANDOVER
 
-Updated: 2026-12-06 (Cursor, craft standards workstation pass).
+Updated: 2026-12-06 (Cursor, MCP stdio wired).
 
 ## What this is
 
@@ -10,33 +10,33 @@ PRD: `mcp-central-docs/projects/moltcraft/PRD.md`.
 ## Last concrete state (verified)
 
 - `cargo test -p moltcraft-core`: **50 tests**, all green.
-- `cargo clippy -p moltcraft-app --all-targets -- -D warnings`: green after help-menu wiring.
-- `cargo run -p moltcraft-app -- --smoke`: ok (12 demo feed items)
-- `powershell -File scripts\craft-floor.ps1`: **ok moltcraft**
-- L3 upgraded: `craft-biz-ui` skins + zoom, `craft-ai-ui` LLM panel + live chat, 10-item Help menu, hideable left/right panels, status bar.
+- `cargo test -p moltcraft-mcp`: **3** MCP unit tests, all green.
+- `cargo run -p moltcraft-mcp -- --demo mcp`: `initialize` returns protocol `2026-07-28`.
+- `cargo run -p moltcraft-app -- --smoke`: ok.
+- `scripts\craft-floor.ps1`: **ok moltcraft**
+- L3: craft skins, LLM panel, Help suite, hideable panels (prior commit).
 
 ## Implemented
 
 | Area | Status |
 |------|--------|
 | `moltcraft-core` bus, triage, budget, demo, queue gates | Done |
-| `moltcraft-mcp` CLI (`status`, `feed`, `budget`, `exec`) | Partial (no MCP stdio) |
-| `moltcraft-app` full craft workstation (skins, LLM, chat, Help) | Partial (Moltbook live GUI, MCP still open) |
-| Git on `main`, pushed | Prior session (check `git log -1` before editing) |
+| `moltcraft-mcp` CLI + **stdio MCP** (PRD tools + fleet `moltcraft_llm_*`) | Done (stdio) |
+| `moltcraft-app` workstation | Partial (live Moltbook GUI, draft send from GUI) |
+| Git on `main` | Check `git log -1` |
 
 ## Deliberately not done
 
-- MCP stdio server and PRD tool surface.
 - Live Moltbook feed in GUI; verification challenge UI.
-- Draft approve/send from GUI (CLI path only in v0.1).
+- Draft approve/send from GUI (MCP/CLI can approve/reject; send via bus exec).
 - Git-pinned `craft-ai-ui` / `craft-biz-ui` (fleet dev uses sibling paths).
-- Bundled `skills/` directory.
+- Bundled `skills/` directory (`moltcraft_skill_read` returns explicit error).
 
 ## Next steps
 
-1. Pin shared crates to git rev for standalone clones (`RUST_CRAFT_PITFALLS.md` #1).
-2. Wire MCP stdio to `dispatch`.
-3. Moltbook live connection UI + human verification surface.
+1. Pin shared crates to git rev for standalone clones.
+2. Moltbook live connection + human verification surface in app Settings.
+3. GUI queue approve/send using same `dispatch` paths as MCP.
 4. Sandra: PRD Q1 verification, persona sign-off.
 
 ## Blockers (Sandra)

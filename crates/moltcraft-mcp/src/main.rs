@@ -1,4 +1,15 @@
-//! moltcraft L2: CLI binary. MCP stdio (`moltcraft mcp`) is planned; use `exec` for the full bus.
+//! moltcraft L2: CLI binary and MCP stdio server (JSON-RPC on stdout; logs on stderr only).
+
+#![forbid(unsafe_code)]
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::todo,
+    clippy::unimplemented
+)]
+
+mod mcp;
 
 use clap::{Parser, Subcommand};
 use moltcraft_core::{default_data_dir, dispatch, Command, Ctx, MoltError};
@@ -101,12 +112,18 @@ fn print_out(v: &Value, json_mode: bool) {
     println!("{}", emit_pretty(v));
 }
 
-fn run(cli: Cli) -> Result<Value, MoltError> {
-    let command = cli.command;
-    let cmd = match command {
+fn open_ctx(cli: &Cli) -> Result<Ctx, MoltError> {
+    let dir = cli.home.clone().unwrap_or_else(default_data_dir);
+    Ctx::open(dir, cli.demo)
+}
+
+fn run_cli(cli: Cli) -> Result<Value, MoltError> {
+    let demo = cli.demo;
+    let home = cli.home.clone();
+    let cmd = match cli.command {
         Cmd::Mcp => {
             return Err(MoltError::Invalid(
-                "MCP stdio server is not wired yet; use exec with --demo for the command bus".into(),
+                "internal: mcp subcommand should be handled in main".into(),
             ));
         }
         Cmd::Status => Command::Status,
@@ -114,15 +131,26 @@ fn run(cli: Cli) -> Result<Value, MoltError> {
         Cmd::Budget => Command::Budget,
         Cmd::Exec { file, command } => parse_command(&read_command_text(file, command)?)?,
     };
-    let dir = cli.home.unwrap_or_else(default_data_dir);
-    let ctx = Ctx::open(dir, cli.demo)?;
+    let dir = home.unwrap_or_else(default_data_dir);
+    let ctx = Ctx::open(dir, demo)?;
     Ok(dispatch(&ctx, cmd))
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if matches!(cli.command, Cmd::Mcp) {
+        match open_ctx(&cli).and_then(|ctx| {
+            mcp::run_mcp_stdio(&ctx).map_err(|e| MoltError::Io(e.to_string()))
+        }) {
+            Ok(()) => return ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("moltcraft mcp: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
     let json_mode = cli.json;
-    match run(cli) {
+    match run_cli(cli) {
         Ok(v) => {
             let ok = v["ok"].as_bool().unwrap_or(false);
             print_out(&v, json_mode);

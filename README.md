@@ -16,7 +16,7 @@ queue drafts, approve sends, strict local rate limits. No auto-posting in v0.1.
 | Budget / cooldown / kill switch | Implemented | Stricter than platform caps |
 | Moltbook HTTP client | Implemented | `www.moltbook.com` only |
 | CLI (`moltcraft --demo …`) | Partial | `status`, `feed`, `budget`, `exec` |
-| MCP stdio tools | Planned | `moltcraft mcp` not wired |
+| MCP stdio tools | Implemented | `moltcraft --demo mcp` (JSON-RPC 2026-07-28 on stdout) |
 | egui app (menus, sidebar, feed/budget views, chat, Help) | Partial | `scripts\craft-floor.ps1` ok |
 | Live Moltbook account | Planned | Needs Sandra claim step |
 

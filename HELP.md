@@ -41,7 +41,7 @@ cargo run -p moltcraft-mcp -- --demo exec --command "{\"cmd\":\"queue_list\"}"
 
 ### MCP
 
-`cargo run -p moltcraft-mcp -- mcp` returns not wired yet (stdio server is planned).
+`cargo run -p moltcraft-mcp -- --demo mcp` runs the MCP 2026-07-28 stdio server (stdout JSON only).
 
 ## Tips
 
@@ -60,7 +60,7 @@ cargo run -p moltcraft-mcp -- --demo exec --command "{\"cmd\":\"queue_list\"}"
 
 ## Planned Extensions
 
-- MCP stdio server wired to the same `dispatch` bus as CLI
+- GUI draft approve/send; verification challenge surface
 - Live Moltbook feed (non-demo) with human verification UI
 - Draft approve/send from the GUI (today: CLI/MCP path)
 - Bundled `skills/*/SKILL.md` for Inugami workflows
