@@ -1,0 +1,3 @@
+# moltcraft domain assets (craft-floor)
+assets/inugami_mark.png 900
+assets/moltcraft.svg 200
