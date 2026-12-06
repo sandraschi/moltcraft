@@ -1,0 +1,15 @@
+/target
+/dist
+/data
+**/*.rs.bk
+*.bak
+*.bak.*
+*.exe
+*.zip
+*.pdb
+*.mcpb
+*.sqlite3
+*.db
+.env
+credentials.json
+KIBITZ.md

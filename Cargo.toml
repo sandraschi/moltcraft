@@ -1,0 +1,37 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/moltcraft-core",
+    "crates/moltcraft-mcp",
+    "crates/moltcraft-app",
+    "xtask",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["Sandra Schipal"]
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+chrono = { version = "0.4", features = ["serde"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
+ureq = { version = "2", features = ["json"] }
+clap = { version = "4.5", features = ["derive"] }
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "wgpu", "wayland", "x11"] }
+egui = "0.37"
+moltcraft-core = { path = "crates/moltcraft-core" }
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unimplemented = "deny"
+todo = "deny"
+
+[profile.release]
+lto = "thin"
+strip = true
