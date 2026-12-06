@@ -14,27 +14,35 @@ mod shell;
 mod views;
 
 use chat::ChatDock;
-use eframe::egui;
+use craft_ai_ui::LlmSettingsPanel;
+use craft_biz_ui::shell::{handle_zoom, UiSettings};
+use craft_biz_ui::skins::SkinState;
+use craft_biz_ui::theme;
+use eframe::egui::{self, Key};
 use moltcraft_core::{default_data_dir, dispatch, Command, Ctx, MoltError};
 use serde::{Deserialize, Serialize};
-use shell::{menu_bar, sidebar, AppLocale, MenuActions, Page, ThemeChoice};
+use shell::{
+    apply_skin, menu_bar, sidebar, AppLocale, MenuActions, Page, ThemeChoice,
+};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
-struct UiSettings {
-    theme: String,
-    locale: String,
-    zoom: f32,
+struct MoltPersist {
+    #[serde(flatten)]
+    shell: UiSettings,
     demo: bool,
 }
 
-impl Default for UiSettings {
+impl Default for MoltPersist {
     fn default() -> Self {
         Self {
-            theme: "dark".into(),
-            locale: "en".into(),
-            zoom: 1.0,
+            shell: UiSettings {
+                dark: true,
+                zoom: 1.0,
+                lang: "en".into(),
+                ..UiSettings::default()
+            },
             demo: true,
         }
     }
@@ -44,15 +52,17 @@ fn ui_settings_path() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("moltcraft").join("ui.json"))
 }
 
-fn read_ui_settings() -> UiSettings {
+fn read_persist() -> MoltPersist {
     ui_settings_path()
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default()
 }
 
-fn save_ui_settings(s: &UiSettings) {
-    let Some(p) = ui_settings_path() else { return };
+fn save_persist(s: &MoltPersist) {
+    let Some(p) = ui_settings_path() else {
+        return;
+    };
     if let Some(dir) = p.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -65,48 +75,53 @@ struct MoltCraftApp {
     ctx: Ctx,
     page: Page,
     locale: AppLocale,
-    theme: ThemeChoice,
-    settings: UiSettings,
+    persist: MoltPersist,
+    skin: SkinState,
     cache: views::UiCache,
     chat: ChatDock,
+    llm: LlmSettingsPanel,
+    settings_tab: usize,
     help_open: bool,
     help_tab: usize,
     about_open: bool,
     licenses_open: bool,
     shortcuts_open: bool,
     palette_open: bool,
+    chat_goto_settings: bool,
 }
 
 impl MoltCraftApp {
     fn open() -> Result<Self, MoltError> {
-        let settings = read_ui_settings();
-        let demo = settings.demo;
+        let persist = read_persist();
+        let demo = persist.demo;
         let data = default_data_dir();
         let ctx = Ctx::open(data, demo)?;
-        let theme = if settings.theme == "light" {
-            ThemeChoice::Light
-        } else {
-            ThemeChoice::Dark
-        };
-        let locale = if settings.locale == "de" {
-            AppLocale::Deutsch
-        } else {
-            AppLocale::English
-        };
+        let locale = AppLocale::from_shell_lang(&persist.shell.lang);
+        let mut skin = SkinState::load("moltcraft");
+        if persist.shell.dark {
+            if skin.skin.is_light() {
+                shell::apply_theme_choice(&mut skin, ThemeChoice::Dark);
+            }
+        } else if !skin.skin.is_light() {
+            shell::apply_theme_choice(&mut skin, ThemeChoice::Light);
+        }
         Ok(Self {
             ctx,
             page: Page::Feed,
             locale,
-            theme,
-            settings,
+            persist,
+            skin,
             cache: views::UiCache::default(),
             chat: ChatDock::new(),
+            llm: LlmSettingsPanel::new("moltcraft"),
+            settings_tab: 0,
             help_open: false,
             help_tab: 0,
             about_open: false,
             licenses_open: false,
             shortcuts_open: false,
             palette_open: false,
+            chat_goto_settings: false,
         })
     }
 
@@ -116,9 +131,6 @@ impl MoltCraftApp {
     }
 
     fn apply_menu(&mut self, actions: MenuActions) {
-        if actions.quit {
-            // viewport close handled by caller
-        }
         if actions.refresh_feed {
             self.cache.last_feed = Some(views::refresh_feed(&self.ctx));
             self.cache.status_line = "Refreshed demo feed.".into();
@@ -150,31 +162,35 @@ impl MoltCraftApp {
             self.cache.last_queue = Some(views::refresh_queue(&self.ctx));
         }
         if let Some(t) = actions.theme {
-            self.theme = t;
-            self.settings.theme = match t {
-                ThemeChoice::Dark => "dark",
-                ThemeChoice::Light => "light",
-            }
-            .into();
-            save_ui_settings(&self.settings);
+            shell::apply_theme_choice(&mut self.skin, t);
+            self.persist.shell.dark = !self.skin.skin.is_light();
+            save_persist(&self.persist);
         }
         if let Some(l) = actions.locale {
             self.locale = l;
-            self.settings.locale = match l {
-                AppLocale::English => "en",
-                AppLocale::Deutsch => "de",
-            }
-            .into();
-            save_ui_settings(&self.settings);
+            self.persist.shell.lang = l.shell_lang().into();
+            save_persist(&self.persist);
         }
-        if actions.toggle_chat {
-            self.chat.open = !self.chat.open;
+        if actions.toggle_left {
+            self.persist.shell.layout.nav = !self.persist.shell.layout.nav;
+            save_persist(&self.persist);
+        }
+        if actions.toggle_right {
+            self.persist.shell.layout.detail = !self.persist.shell.layout.detail;
+            save_persist(&self.persist);
+        }
+        if actions.toggle_status {
+            self.persist.shell.layout.status = !self.persist.shell.layout.status;
+            save_persist(&self.persist);
         }
         if actions.command_palette {
             self.palette_open = true;
         }
         if actions.help_center {
             self.help_open = true;
+        }
+        if let Some(tab) = actions.help_tab {
+            self.help_tab = tab;
         }
         if actions.shortcuts {
             self.shortcuts_open = true;
@@ -187,16 +203,34 @@ impl MoltCraftApp {
         }
     }
 
+    fn poll_hotkeys(&mut self, egui_ctx: &egui::Context) {
+        egui_ctx.input(|i| {
+            if i.key_pressed(Key::F5) {
+                self.cache.last_feed = Some(views::refresh_feed(&self.ctx));
+                self.cache.status_line = "Refreshed demo feed (F5).".into();
+            }
+            if i.modifiers.command && i.key_pressed(Key::K) {
+                self.palette_open = true;
+            }
+            if i.modifiers.command && i.modifiers.shift && i.key_pressed(Key::P) {
+                self.palette_open = true;
+            }
+            if i.key_pressed(Key::F1) || (i.modifiers.command && i.key_pressed(Key::Slash)) {
+                self.shortcuts_open = true;
+            }
+            if i.modifiers.command && i.key_pressed(Key::Comma) {
+                self.page = Page::Settings;
+            }
+        });
+        if handle_zoom(egui_ctx, &mut self.persist.shell).is_some() {
+            save_persist(&self.persist);
+        }
+    }
+
     fn draw(&mut self, ui: &mut egui::Ui) {
         let egui_ctx = ui.ctx().clone();
-        shell::apply_theme(&egui_ctx, self.theme);
-        let wheel = egui_ctx.input(|i| i.zoom_delta());
-        if (wheel - 1.0).abs() > f32::EPSILON {
-            egui_ctx.set_zoom_factor((egui_ctx.zoom_factor() * wheel).clamp(0.6, 2.5));
-        }
-        if self.settings.zoom > 0.0 {
-            egui_ctx.set_zoom_factor(self.settings.zoom.clamp(0.6, 2.5));
-        }
+        self.poll_hotkeys(&egui_ctx);
+        apply_skin(&egui_ctx, &self.skin);
 
         let mut actions = MenuActions::default();
         menu_bar(ui, &mut actions);
@@ -205,15 +239,52 @@ impl MoltCraftApp {
         }
         self.apply_menu(actions);
 
-        let persona = self.persona_name();
-        egui::Panel::left("moltcraft_sidebar").show(ui, |ui| {
-            sidebar(ui, &mut self.page, self.locale, self.ctx.demo, &persona);
-        });
+        if self.chat_goto_settings {
+            self.chat_goto_settings = false;
+            self.page = Page::Settings;
+            self.settings_tab = 2;
+        }
 
-        if self.chat.open {
-            egui::Panel::bottom("moltcraft_chat").show(ui, |ui| {
-                self.chat.ui(ui, &self.ctx);
-            });
+        let persona = self.persona_name();
+        let show_left = self.persist.shell.layout.nav;
+        let show_right = self.persist.shell.layout.detail;
+        let show_status = self.persist.shell.layout.status;
+        let dark = !self.skin.palette().is_light;
+
+        if show_status {
+            egui::Panel::bottom("moltcraft_status")
+                .resizable(false)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(&self.cache.status_line);
+                        ui.separator();
+                        ui.label(format!("Zoom: {:.0}%", egui_ctx.zoom_factor() * 100.0));
+                    });
+                });
+        }
+
+        if show_left {
+            egui::Panel::left("moltcraft_sidebar")
+                .resizable(true)
+                .default_size(220.0)
+                .show(ui, |ui| {
+                    sidebar(ui, &mut self.page, self.locale, self.ctx.demo, &persona);
+                });
+        }
+
+        if show_right {
+            egui::Panel::right("moltcraft_chat")
+                .resizable(true)
+                .default_size(360.0)
+                .show(ui, |ui| {
+                    self.chat.ui(
+                        ui,
+                        &self.ctx,
+                        &persona,
+                        dark,
+                        &mut self.chat_goto_settings,
+                    );
+                });
         }
 
         egui::CentralPanel::default().show(ui, |ui| {
@@ -223,7 +294,18 @@ impl MoltCraftApp {
             if self.page == Page::Queue && self.cache.last_queue.is_none() {
                 self.cache.last_queue = Some(views::refresh_queue(&self.ctx));
             }
-            views::central_page(ui, self.page, self.locale, &self.cache);
+            if self.page == Page::Settings {
+                views::settings_page(
+                    ui,
+                    self.locale,
+                    &self.cache,
+                    &mut self.skin,
+                    &mut self.llm,
+                    &mut self.settings_tab,
+                );
+            } else {
+                views::central_page(ui, self.page, self.locale, &self.cache);
+            }
         });
 
         help_ui::render_help_center(&egui_ctx, &mut self.help_open, &mut self.help_tab);
@@ -285,15 +367,20 @@ fn main() -> eframe::Result<()> {
             std::process::exit(1);
         }
     };
+    let persist_zoom = app.persist.shell.zoom;
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(concat!("MoltCraft ", env!("CARGO_PKG_VERSION")))
-            .with_inner_size([1200.0, 760.0]),
+            .with_inner_size([1280.0, 800.0]),
         ..Default::default()
     };
     eframe::run_native(
         "MoltCraft",
         options,
-        Box::new(|_cc| Ok(Box::new(app))),
+        Box::new(move |cc| {
+            theme::install_fonts(&cc.egui_ctx);
+            cc.egui_ctx.set_zoom_factor(persist_zoom.clamp(0.5, 3.0));
+            Ok(Box::new(app))
+        }),
     )
 }

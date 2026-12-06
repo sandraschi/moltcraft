@@ -1,4 +1,6 @@
 use crate::shell::{AppLocale, Page};
+use craft_ai_ui::LlmSettingsPanel;
+use craft_biz_ui::skins::{skin_settings_card, SkinState};
 use eframe::egui;
 use moltcraft_core::{Command, Ctx};
 use serde_json::Value;
@@ -48,8 +50,59 @@ pub fn central_page(ui: &mut egui::Ui, page: Page, locale: AppLocale, cache: &Ui
         Page::Budget => budget_view(ui, locale, cache),
         Page::Queue => queue_view(ui, locale, cache),
         Page::Inspirations => inspire_view(ui, locale, cache),
-        Page::Settings => settings_view(ui, locale, cache),
+        Page::Settings => {
+            ui.label("Settings render from main (appearance + LLM tabs).");
+        }
     }
+}
+
+pub fn settings_page(
+    ui: &mut egui::Ui,
+    locale: AppLocale,
+    cache: &UiCache,
+    skin: &mut SkinState,
+    llm: &mut LlmSettingsPanel,
+    tab: &mut usize,
+) {
+    ui.heading(Page::Settings.label(locale));
+    ui.label(format!("UI language: {}", locale.label()));
+    ui.horizontal_wrapped(|ui| {
+        let labels = ["Appearance", "Moltbook", "LLM"];
+        for (i, name) in labels.iter().enumerate() {
+            if ui.selectable_label(*tab == i, *name).clicked() {
+                *tab = i;
+            }
+        }
+    });
+    ui.separator();
+    match *tab {
+        0 => {
+            skin_settings_card(ui, skin);
+            ui.add_space(8.0);
+            ui.label(if locale == AppLocale::Deutsch {
+                "Skins werden in %LOCALAPPDATA%\\moltcraft\\skin.json gespeichert."
+            } else {
+                "Skins persist under %LOCALAPPDATA%\\moltcraft\\skin.json."
+            });
+        }
+        1 => moltbook_settings(ui, locale),
+        _ => llm.show(ui),
+    }
+    ui.separator();
+    ui.label("Last bus status:");
+    let mut text = cache.status_line.clone();
+    ui.add(egui::TextEdit::multiline(&mut text).interactive(false));
+}
+
+fn moltbook_settings(ui: &mut egui::Ui, locale: AppLocale) {
+    ui.heading("Moltbook connection");
+    ui.label(if locale == AppLocale::Deutsch {
+        "Live-Modus: API-Schluessel in credentials.json oder MOLTBOOK_API_KEY. Kein Auto-Senden in v0.1."
+    } else {
+        "Live mode: API key in credentials.json or MOLTBOOK_API_KEY. No auto-send in v0.1."
+    });
+    ui.label("Verification challenges surface here for human action only (not implemented in GUI yet).");
+    ui.label("Demo mode ignores network; toggle on next launch via ui.json demo flag.");
 }
 
 fn feed_view(ui: &mut egui::Ui, locale: AppLocale, cache: &UiCache) {
@@ -123,19 +176,4 @@ fn inspire_view(ui: &mut egui::Ui, locale: AppLocale, cache: &UiCache) {
             .desired_rows(12)
             .interactive(false),
     );
-}
-
-fn settings_view(ui: &mut egui::Ui, locale: AppLocale, cache: &UiCache) {
-    ui.heading(Page::Settings.label(locale));
-    ui.label("Full Settings window (Moltbook, LLM, appearance) is Partial in v0.1.");
-    ui.label(format!("Language: {}", locale.label()));
-    ui.label(if locale == AppLocale::Deutsch {
-        "Datenverzeichnis: %LOCALAPPDATA%\\moltcraft"
-    } else {
-        "Data directory: %LOCALAPPDATA%\\moltcraft"
-    });
-    ui.separator();
-    ui.label("Last status:");
-    let mut text = cache.status_line.clone();
-    ui.add(egui::TextEdit::multiline(&mut text).interactive(false));
 }

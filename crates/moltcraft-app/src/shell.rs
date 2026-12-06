@@ -1,3 +1,4 @@
+use craft_biz_ui::skins::{SkinId, SkinState};
 use eframe::egui;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +39,8 @@ impl Page {
 pub enum ThemeChoice {
     Dark,
     Light,
+    /// Inugami persona palette (Club Midnight skin).
+    Inugami,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -54,6 +57,21 @@ impl AppLocale {
             AppLocale::Deutsch => "Deutsch",
         }
     }
+
+    pub fn shell_lang(self) -> &'static str {
+        match self {
+            AppLocale::English => "en",
+            AppLocale::Deutsch => "de",
+        }
+    }
+
+    pub fn from_shell_lang(s: &str) -> Self {
+        if s == "de" {
+            AppLocale::Deutsch
+        } else {
+            AppLocale::English
+        }
+    }
 }
 
 #[derive(Default)]
@@ -68,12 +86,28 @@ pub struct MenuActions {
     pub locale: Option<AppLocale>,
     pub command_palette: bool,
     pub help_center: bool,
+    pub help_tab: Option<usize>,
     pub shortcuts: bool,
     pub licenses: bool,
     pub about: bool,
-    pub toggle_chat: bool,
+    pub toggle_left: bool,
+    pub toggle_right: bool,
+    pub toggle_status: bool,
     pub goto_queue: bool,
     pub quit: bool,
+}
+
+pub fn apply_theme_choice(skin: &mut SkinState, theme: ThemeChoice) {
+    match theme {
+        ThemeChoice::Dark => skin.select(SkinId::BattleConsole),
+        ThemeChoice::Light => skin.select(SkinId::DaylightStudio),
+        ThemeChoice::Inugami => skin.select(SkinId::ClubMidnight),
+    }
+}
+
+/// Floor parity: `override_text_color` is set by [`SkinState::apply_to_ctx`].
+pub fn apply_skin(ctx: &egui::Context, skin: &SkinState) {
+    skin.apply_to_ctx(ctx);
 }
 
 pub fn menu_bar(ui: &mut egui::Ui, actions: &mut MenuActions) {
@@ -103,6 +137,10 @@ pub fn menu_bar(ui: &mut egui::Ui, actions: &mut MenuActions) {
                 actions.theme = Some(ThemeChoice::Light);
                 ui.close();
             }
+            if ui.button("Theme: Inugami (Club Midnight)").clicked() {
+                actions.theme = Some(ThemeChoice::Inugami);
+                ui.close();
+            }
             ui.separator();
             if ui.button("Language: English").clicked() {
                 actions.locale = Some(AppLocale::English);
@@ -113,8 +151,16 @@ pub fn menu_bar(ui: &mut egui::Ui, actions: &mut MenuActions) {
                 ui.close();
             }
             ui.separator();
-            if ui.button("Toggle chat dock").clicked() {
-                actions.toggle_chat = true;
+            if ui.button("Toggle left workbench").clicked() {
+                actions.toggle_left = true;
+                ui.close();
+            }
+            if ui.button("Toggle Inugami chat (right)").clicked() {
+                actions.toggle_right = true;
+                ui.close();
+            }
+            if ui.button("Toggle status bar").clicked() {
+                actions.toggle_status = true;
                 ui.close();
             }
         });
@@ -145,50 +191,95 @@ pub fn menu_bar(ui: &mut egui::Ui, actions: &mut MenuActions) {
             }
         });
         ui.menu_button("Window", |ui| {
-            if ui.button("Command Palette").clicked() {
+            if ui.button("Command Palette...").clicked() {
                 actions.command_palette = true;
                 ui.close();
             }
-            if ui.button("Help Center").clicked() {
-                actions.help_center = true;
+            ui.separator();
+            if ui.button("Left workbench").clicked() {
+                actions.toggle_left = true;
+                ui.close();
+            }
+            if ui.button("Inugami chat dock").clicked() {
+                actions.toggle_right = true;
+                ui.close();
+            }
+            if ui.button("Status bar").clicked() {
+                actions.toggle_status = true;
                 ui.close();
             }
         });
         ui.menu_button("Help", |ui| {
-            if ui.button("MoltCraft Help Center").clicked() {
-                actions.help_center = true;
-                ui.close();
-            }
-            if ui.button("Command Palette").clicked() {
+            if ui.button("Command Palette...").clicked() {
                 actions.command_palette = true;
                 ui.close();
             }
-            if ui.button("Keyboard Shortcuts").clicked() {
+            if ui.button("Keyboard Shortcuts...").clicked() {
                 actions.shortcuts = true;
                 ui.close();
             }
-            if ui.button("Licenses").clicked() {
+            ui.separator();
+            if ui.button("Getting Started...").clicked() {
+                actions.help_center = true;
+                actions.help_tab = Some(crate::help_ui::TAB_GET_STARTED);
+                ui.close();
+            }
+            if ui.button("Functions...").clicked() {
+                actions.help_center = true;
+                actions.help_tab = Some(crate::help_ui::TAB_FUNCTIONS);
+                ui.close();
+            }
+            if ui.button("Usage (GUI, CLI & MCP)...").clicked() {
+                actions.help_center = true;
+                actions.help_tab = Some(crate::help_ui::TAB_USAGE);
+                ui.close();
+            }
+            if ui.button("Tips & Tricks...").clicked() {
+                actions.help_center = true;
+                actions.help_tab = Some(crate::help_ui::TAB_TIPS);
+                ui.close();
+            }
+            if ui.button("Common Pitfalls & Safety...").clicked() {
+                actions.help_center = true;
+                actions.help_tab = Some(crate::help_ui::TAB_PITFALLS);
+                ui.close();
+            }
+            if ui.button("Planned Extensions...").clicked() {
+                actions.help_center = true;
+                actions.help_tab = Some(crate::help_ui::TAB_PLANNED);
+                ui.close();
+            }
+            if ui.button("Bundled Skills...").clicked() {
+                actions.help_center = true;
+                actions.help_tab = Some(crate::help_ui::TAB_SKILLS);
+                ui.close();
+            }
+            if ui.button("Persona (Inugami)...").clicked() {
+                actions.help_center = true;
+                actions.help_tab = Some(crate::help_ui::TAB_PERSONA);
+                ui.close();
+            }
+            if ui.button("Other Crafts...").clicked() {
+                actions.help_center = true;
+                actions.help_tab = Some(crate::help_ui::TAB_OTHER);
+                ui.close();
+            }
+            if ui.button("Project Files & Docs...").clicked() {
+                actions.help_center = true;
+                actions.help_tab = Some(crate::help_ui::TAB_DOCS);
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("Licenses & Notices...").clicked() {
                 actions.licenses = true;
                 ui.close();
             }
-            if ui.button("About").clicked() {
+            if ui.button("About MoltCraft").clicked() {
                 actions.about = true;
                 ui.close();
             }
         });
     });
-}
-
-pub fn apply_theme(ctx: &egui::Context, theme: ThemeChoice) {
-    let mut visuals = match theme {
-        ThemeChoice::Dark => egui::Visuals::dark(),
-        ThemeChoice::Light => egui::Visuals::light(),
-    };
-    visuals.override_text_color = Some(match theme {
-        ThemeChoice::Dark => egui::Color32::from_rgb(226, 232, 240),
-        ThemeChoice::Light => egui::Color32::from_rgb(30, 41, 59),
-    });
-    ctx.set_visuals(visuals);
 }
 
 pub fn sidebar(ui: &mut egui::Ui, page: &mut Page, locale: AppLocale, demo: bool, persona: &str) {

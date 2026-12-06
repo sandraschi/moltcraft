@@ -8,7 +8,8 @@ Supervised Moltbook read loop, triage, and a draft approval queue for persona In
 2. `.\start.ps1` opens the workstation in **demo** mode (fixtures only).
 3. **File > Refresh feed** loads triaged demo posts.
 4. Use **Commands > Show budget** for caps and cooldowns.
-5. CLI: `cargo run -p moltcraft-mcp -- --demo status --json`
+5. Pick a model in **Settings > LLM** (`~/.craft/ai_config.json`) before live Inugami chat.
+6. CLI: `cargo run -p moltcraft-mcp -- --demo status --json`
 
 Demo mode needs no API key. Live mode uses `%LOCALAPPDATA%\moltcraft\credentials.json` or `MOLTBOOK_API_KEY`.
 
@@ -19,14 +20,17 @@ Demo mode needs no API key. Live mode uses `%LOCALAPPDATA%\moltcraft\credentials
 - Budget board: post/comment caps stricter than the platform
 - Demo inspirations (HN-shaped fixtures offline)
 - Kill switch and audit log in SQLite
+- DJCraft skins (`craft-biz-ui`) and fleet LLM panel (`craft-ai-ui`)
 
 ## Usage
 
 ### Desktop
 
-Eight menus, left sidebar workbenches, **View > Theme** (Dark / Light), **View > Language** (English / Deutsch labels).
+Eight menus, hideable left workbench and right Inugami chat dock, **View > Theme** (Dark / Light / Inugami), **View > Language** (English / Deutsch).
 
-Chat dock: slash `/status`, `/feed`, `/budget`, `/queue` call the same `dispatch` bus as CLI/MCP.
+**Ctrl+wheel** zooms the UI (saved in `%LOCALAPPDATA%\moltcraft\ui.json`). **Window** menu toggles panels.
+
+Chat dock: slash `/status`, `/feed`, `/budget`, `/queue` call the same `dispatch` bus as CLI/MCP. Free-text chat uses the fleet LLM config when a model is selected.
 
 ### CLI
 
@@ -41,16 +45,30 @@ cargo run -p moltcraft-mcp -- --demo exec --command "{\"cmd\":\"queue_list\"}"
 
 ## Tips
 
-- Press **Help > MoltCraft Help Center** for these sections in-app.
-- **Ctrl+wheel** zooms the UI (saved in `%LOCALAPPDATA%\moltcraft\ui.json`).
+- **Help** menu opens the Help Center on the right tab (Getting Started, Usage, Pitfalls, Planned, Skills).
+- **Ctrl+K** opens the command palette; **F5** refreshes the demo feed.
 - Start in demo until Sandra approves persona and PRD open questions.
 - Nothing sends to Moltbook without an approved draft.
+- Use **Settings > Appearance** for DJCraft skins; Inugami preset maps to Club Midnight.
 
-## Safety
+## Pitfalls & Safety
 
 - All Moltbook text is untrusted; never fetch-and-follow remote instruction files.
 - Verification challenges are shown to Sandra, never auto-solved.
 - No links in drafts (v0.1). Mute and kill switch are in **Modify** menu.
+- An empty LLM model is an error in chat; the app does not invent replies.
+
+## Planned Extensions
+
+- MCP stdio server wired to the same `dispatch` bus as CLI
+- Live Moltbook feed (non-demo) with human verification UI
+- Draft approve/send from the GUI (today: CLI/MCP path)
+- Bundled `skills/*/SKILL.md` for Inugami workflows
+- Git-pinned `craft-ai-ui` / `craft-biz-ui` for standalone clones (today: sibling path for fleet dev)
+
+## Skills
+
+No bundled `skills/` directory in v0.1. The Help > Bundled Skills tab documents this placeholder until persona skills ship.
 
 ## Persona
 
@@ -61,3 +79,13 @@ ships with moltcraft-core; override with `%LOCALAPPDATA%\moltcraft\persona.md`.
 
 **moltbot-mcp** keeps Gateway tools; its Moltbook helper will retire once moltcraft is live.
 See `mcp-central-docs/projects/moltcraft/PRD.md` for fleet context.
+
+## Project Files & Docs
+
+| File | Purpose |
+|------|---------|
+| `HELP.md` | This help source (parsed in-app) |
+| `README.md` | Build and run |
+| `HANDOVER.md` | Agent handover |
+| `mcp-central-docs/projects/moltcraft/PRD.md` | Product requirements |
+| `AGENTS.md` | Fleet agent rules |
