@@ -113,7 +113,7 @@ pub fn apply_skin(ctx: &egui::Context, skin: &SkinState) {
 pub fn menu_bar(ui: &mut egui::Ui, actions: &mut MenuActions) {
     egui::MenuBar::new().ui(ui, |ui| {
         ui.menu_button("File", |ui| {
-            if ui.button("Refresh feed (demo)").clicked() {
+            if ui.button("Refresh feed").clicked() {
                 actions.refresh_feed = true;
                 ui.close();
             }

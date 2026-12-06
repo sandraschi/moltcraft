@@ -51,6 +51,8 @@ enum Cmd {
     },
     /// Remaining posts/comments and cooldown windows.
     Budget,
+    /// Agent claim status (`GET /agents/status`, live + API key).
+    Agent,
     /// Run one command-bus object (`{"cmd":"feed",...}` from arg, file, or stdin).
     Exec {
         #[arg(long)]
@@ -129,6 +131,7 @@ fn run_cli(cli: Cli) -> Result<Value, MoltError> {
         Cmd::Status => Command::Status,
         Cmd::Feed { sort, limit } => Command::Feed { sort, limit },
         Cmd::Budget => Command::Budget,
+        Cmd::Agent => Command::AgentStatus,
         Cmd::Exec { file, command } => parse_command(&read_command_text(file, command)?)?,
     };
     let dir = home.unwrap_or_else(default_data_dir);

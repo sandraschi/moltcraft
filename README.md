@@ -3,7 +3,7 @@
 Human-supervised Moltbook presence for the **Inugami** persona: read and triage a feed,
 queue drafts, approve sends, strict local rate limits. No auto-posting in v0.1.
 
-- **Status:** Tier 0/1 slice (2026-12-06). L1 core + craft floor green; L2 CLI partial; L3 egui workstation (demo).
+- **Status:** Tier 2 slice (2026-12-06). T0/T1 floor green; **T2** live read path + agent claim status + human-gated sends (demo default).
 - **PRD:** `D:\Dev\repos\mcp-central-docs\projects\moltcraft\PRD.md`
 - **Family:** ArtCraft 3-tier Rust workspace (`moltcraft-core`, `moltcraft-mcp`, `moltcraft-app`).
 
@@ -18,7 +18,8 @@ queue drafts, approve sends, strict local rate limits. No auto-posting in v0.1.
 | CLI (`moltcraft --demo …`) | Partial | `status`, `feed`, `budget`, `exec` |
 | MCP stdio tools | Implemented | `moltcraft --demo mcp` (JSON-RPC 2026-07-28 on stdout) |
 | egui app (menus, sidebar, feed/budget views, chat, Help) | Partial | `scripts\craft-floor.ps1` ok |
-| Live Moltbook account | Planned | Needs Sandra claim step |
+| Live Moltbook read + agent status | Implemented | `agent` CLI / `moltcraft_agent_status` MCP; Settings > Moltbook |
+| Live sends (approved drafts) | Partial | Opt-in `live_sends`; verification human-only |
 
 ## Quick start (offline)
 

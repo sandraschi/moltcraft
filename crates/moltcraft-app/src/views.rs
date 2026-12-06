@@ -28,6 +28,7 @@ pub struct MoltbookUiState {
     pub verify_draft_id: i64,
     /// Cleared after save; never shown back in the UI.
     pub api_key_draft: String,
+    pub last_agent_status: Option<Value>,
 }
 
 pub struct SettingsDraw<'a> {
@@ -124,7 +125,7 @@ pub fn central_page(
     queue_ui: &mut QueueUiState,
 ) {
     match page {
-        Page::Feed => feed_view(ui, locale, cache),
+        Page::Feed => feed_view(ui, locale, cache, ctx.demo),
         Page::Budget => budget_view(ui, locale, cache),
         Page::Queue => queue_view(ui, locale, cache, ctx, queue_ui),
         Page::Inspirations => inspire_view(ui, locale, cache),
@@ -222,6 +223,25 @@ fn moltbook_settings(
         "Demo mode blocks live sends. Restart the app after changing demo flag."
     });
 
+    ui.separator();
+    if ui.button("Check agent / claim status (live)").clicked() {
+        let v = dispatch(ctx, Command::AgentStatus);
+        cache.status_line = bus_status(&v);
+        state.last_agent_status = Some(v);
+    }
+    if let Some(v) = &state.last_agent_status {
+        let mut text = serde_json::to_string_pretty(v).unwrap_or_else(|_| "{}".into());
+        ui.label("Latest agent status (claim step is human-only):");
+        ui.add(
+            egui::TextEdit::multiline(&mut text)
+                .font(egui::TextStyle::Monospace)
+                .desired_rows(5)
+                .interactive(false),
+        );
+        if let Some(url) = v.get("claim_url").and_then(Value::as_str) {
+            ui.label(format!("claim_url: {url}"));
+        }
+    }
     ui.separator();
     let st = dispatch(ctx, Command::Status);
     state.live_sends = st.get("live_sends").and_then(Value::as_bool) == Some(true);
@@ -321,14 +341,32 @@ fn pending_verification_panel(
     }
 }
 
-fn feed_view(ui: &mut egui::Ui, locale: AppLocale, cache: &UiCache) {
+fn feed_view(ui: &mut egui::Ui, locale: AppLocale, cache: &UiCache, demo: bool) {
     ui.heading(Page::Feed.label(locale));
+    ui.label(if demo {
+        "T2 read-only: demo fixtures (set demo=false in ui.json and restart for live Moltbook)."
+    } else {
+        "T2 read-only: live Moltbook feed (triage + SQLite; sends stay human-gated)."
+    });
     ui.label(&cache.status_line);
     let Some(v) = &cache.last_feed else {
-        ui.label("Run File > Refresh feed to load the demo triage table.");
+        ui.label(if demo {
+            "Run File > Refresh feed to load the demo triage table."
+        } else {
+            "Run File > Refresh feed to pull and triage the live feed."
+        });
         return;
     };
     ui.label(format!("Feed status: {}", ok_label(v)));
+    if let Some(counts) = v.get("counts") {
+        ui.monospace(format!(
+            "Triage: {}",
+            serde_json::to_string(counts).unwrap_or_else(|_| "{}".into())
+        ));
+    }
+    if let Some(muted) = v.get("muted").and_then(Value::as_u64) {
+        ui.label(format!("Muted authors skipped: {muted}"));
+    }
     let Some(items) = v["items"].as_array() else {
         return;
     };

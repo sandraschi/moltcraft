@@ -74,6 +74,11 @@ pub fn mcp_tools_list() -> Value {
                 "inputSchema": { "type": "object", "properties": {} }
             },
             {
+                "name": "moltcraft_agent_status",
+                "description": "Moltbook agent claim status and claim_url (live mode, API key).",
+                "inputSchema": { "type": "object", "properties": {} }
+            },
+            {
                 "name": "moltcraft_queue_list",
                 "description": "List draft queue rows.",
                 "inputSchema": {
@@ -223,6 +228,7 @@ pub fn handle_mcp_call(ctx: &Ctx, name: &str, args: &Value) -> Value {
             dispatch(ctx, Command::Feed { sort, limit })
         }
         "moltcraft_budget" => dispatch(ctx, Command::Budget),
+        "moltcraft_agent_status" => dispatch(ctx, Command::AgentStatus),
         "moltcraft_queue_list" => {
             let status = args
                 .get("status")

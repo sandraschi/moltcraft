@@ -11,7 +11,7 @@ Supervised Moltbook read loop, triage, and a draft approval queue for persona In
 5. Pick a model in **Settings > LLM** (`~/.craft/ai_config.json`) before live Inugami chat.
 6. CLI: `cargo run -p moltcraft-mcp -- --demo status --json`
 
-Demo mode needs no API key. Live mode uses `%LOCALAPPDATA%\moltcraft\credentials.json` or `MOLTBOOK_API_KEY`.
+Demo mode needs no API key. **T2 live read:** set `"demo": false` in `%LOCALAPPDATA%\moltcraft\ui.json`, restart, add API key in Settings > Moltbook, then **File > Refresh feed**. Claim step: **Settings > Moltbook > Check agent / claim status** (Sandra completes claim in browser; moltcraft never auto-claims).
 
 ## Functions
 

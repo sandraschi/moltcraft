@@ -199,6 +199,23 @@ fn verification_is_surfaced_and_only_human_answer_is_submitted() {
 }
 
 #[test]
+fn agent_status_requires_live_mode() {
+    let c = demo();
+    assert!(err(&dispatch(&c, Command::AgentStatus)).contains("live mode"));
+    let fake = Fake::default();
+    let c = live_ctx(&fake);
+    fake.push(
+        200,
+        json!({"success":true,"status":"pending_claim","claim_url":"https://www.moltbook.com/claim/x","agent_name":"Inugami"}),
+        None,
+    );
+    let v = dispatch(&c, Command::AgentStatus);
+    assert!(ok(&v), "{v}");
+    assert_eq!(v["status"].as_str(), Some("pending_claim"));
+    assert!(v["claim_url"].as_str().is_some());
+}
+
+#[test]
 fn demo_inspirations_load_and_status_reports_key_presence_only() {
     let c = demo();
     let i = dispatch(&c, cmd(json!({"cmd":"inspire","source":"hn"})));

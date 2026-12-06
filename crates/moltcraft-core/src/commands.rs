@@ -75,6 +75,8 @@ pub enum Command {
         limit: u32,
     },
     Persona,
+    /// Live only: `GET /agents/status` (claim URL for Sandra; moltcraft does not claim).
+    AgentStatus,
     Reset,
 }
 
@@ -199,6 +201,7 @@ fn run(ctx: &Ctx, cmd: Command) -> Result<Value> {
             Ok(json!({"items": rows}))
         }
         Command::Persona => Ok(json!({"name": ctx.persona.name, "bio": ctx.persona.bio, "topics": ctx.persona.topics, "avoid": ctx.persona.avoid})),
+        Command::AgentStatus => agent_status(ctx),
         Command::Reset => {
             ctx.store.clear_all()?;
             Ok(json!({"cleared": true}))
@@ -212,6 +215,18 @@ fn post_json(p: &Post, v: &Verdict) -> Value {
         "submolt": p.submolt, "upvotes": p.upvotes, "comment_count": p.comment_count, "created_at": p.created_at,
         "category": v.category.as_str(), "reasons": v.reasons, "topic_hits": v.topic_hits,
     })
+}
+
+fn agent_status(ctx: &Ctx) -> Result<Value> {
+    if ctx.demo {
+        return Err(MoltError::Blocked(
+            "agent status requires live mode (disable demo in ui.json and restart)".into(),
+        ));
+    }
+    if ctx.resolved_api_key().is_none() {
+        return Err(MoltError::Blocked("API key required for agent status".into()));
+    }
+    client(ctx).agent_status_detail()
 }
 
 fn status(ctx: &Ctx) -> Result<Value> {

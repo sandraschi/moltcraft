@@ -1,18 +1,18 @@
 # moltcraft HANDOVER
 
-Updated: 2026-12-06 (git-pinned UI crates + credentials UI).
+Updated: 2026-12-06 (T2 tier: live read + agent status).
+
+## Tier
+
+- **T2 (PRD section 9):** live feed path when `demo=false`, `AgentStatus` on bus/CLI/MCP, human claim URL surfaced in Settings. Sends remain approved + `live_sends` + verification human-only.
 
 ## Verified
 
-- `cargo test -p moltcraft-core` 50/50
-- `cargo clippy -p moltcraft-{core,app,mcp} -D warnings` green
-- `craft-ai-ui` rev `85b5911`, `craft-biz-ui` rev `ce0bfaf` (git, not sibling paths)
+- `cargo test -p moltcraft-core` 51 tests (11 flow)
+- `moltcraft agent` / `moltcraft_agent_status` (live + key)
 
-## Credentials
+## Go live (Sandra)
 
-- **Settings > Moltbook:** password field saves `credentials.json`; **Clear stored key** removes file.
-- Live HTTP uses `Ctx::resolved_api_key()` (env, file, then in-memory fallback for tests).
-
-## Sandra blockers
-
-PRD Q1 verification policy; live Moltbook claim step.
+1. Settings > Moltbook: save API key; uncheck demo in ui.json; restart.
+2. Check agent / claim status; complete claim externally.
+3. Refresh feed; triage in app; queue approve; enable live_sends only when ready.

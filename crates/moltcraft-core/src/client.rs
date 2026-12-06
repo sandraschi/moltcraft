@@ -121,8 +121,23 @@ impl<T: Transport> MoltbookClient<T> {
 
     /// `claimed` / `pending_claim` / other, from `GET /agents/status`.
     pub fn agent_status(&self) -> Result<String> {
+        Ok(self
+            .agent_status_detail()?
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_string())
+    }
+
+    /// Claim URL and status for the human claim step (no secrets).
+    pub fn agent_status_detail(&self) -> Result<Value> {
         let v = self.call("GET", "/agents/status", None, true)?;
-        Ok(v.get("status").and_then(Value::as_str).unwrap_or("unknown").to_string())
+        Ok(json!({
+            "status": v.get("status").and_then(Value::as_str).unwrap_or("unknown"),
+            "claim_url": v.get("claim_url").and_then(Value::as_str),
+            "agent_name": v.get("agent_name").and_then(Value::as_str),
+            "message": v.get("message").and_then(Value::as_str),
+        }))
     }
 
     pub fn comment(&self, post_id: &str, body: &str, parent_id: Option<&str>) -> Result<SendOutcome> {
