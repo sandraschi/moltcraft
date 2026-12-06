@@ -26,8 +26,8 @@ pub fn default_data_dir() -> PathBuf {
 }
 
 /// Key resolution: env `MOLTBOOK_API_KEY`, else `<data_dir>/credentials.json` `{"api_key": "..."}`.
-/// The key never leaves this struct except as a presence flag.
-fn load_api_key(dir: &Path) -> Option<String> {
+/// Re-read on each live client build so GUI/CLI saves apply without restarting.
+pub fn read_moltbook_api_key(dir: &Path) -> Option<String> {
     if let Ok(k) = std::env::var("MOLTBOOK_API_KEY") {
         if !k.trim().is_empty() {
             return Some(k.trim().to_string());
@@ -46,7 +46,11 @@ impl Ctx {
         std::fs::create_dir_all(&data_dir)?;
         let store = Store::open(&data_dir.join(if demo { "moltcraft-demo.sqlite3" } else { "moltcraft.sqlite3" }))?;
         let persona = Persona::load_or_bundled(&data_dir.join("persona.md"))?;
-        let api_key = if demo { None } else { load_api_key(&data_dir) };
+        let api_key = if demo {
+            None
+        } else {
+            read_moltbook_api_key(&data_dir)
+        };
         Ok(Self { store, data_dir, caps: Caps::default(), persona, transport: Box::new(UreqTransport), api_key, demo })
     }
 
@@ -96,5 +100,13 @@ impl Ctx {
 
     pub fn budget_state(&self) -> Result<BudgetState> {
         Ok(budget::state(&self.caps, &self.store.sent_records()?, self.now(), self.penalty_until()))
+    }
+
+    /// Env + credentials file first; falls back to [`Self::api_key`] (in-memory tests).
+    pub fn resolved_api_key(&self) -> Option<String> {
+        if self.demo {
+            return None;
+        }
+        read_moltbook_api_key(&self.data_dir).or_else(|| self.api_key.clone())
     }
 }

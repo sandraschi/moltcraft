@@ -3,7 +3,8 @@ use craft_ai_ui::LlmSettingsPanel;
 use craft_biz_ui::skins::{skin_settings_card, SkinState};
 use eframe::egui;
 use moltcraft_core::{dispatch, Command, Ctx, default_data_dir};
-use serde_json::Value;
+use serde_json::{json, Value};
+use std::path::Path;
 
 #[derive(Default)]
 pub struct UiCache {
@@ -25,6 +26,8 @@ pub struct MoltbookUiState {
     pub live_sends: bool,
     pub verify_answer: String,
     pub verify_draft_id: i64,
+    /// Cleared after save; never shown back in the UI.
+    pub api_key_draft: String,
 }
 
 pub struct SettingsDraw<'a> {
@@ -59,6 +62,27 @@ fn run_bus(ctx: &Ctx, cmd: Command, cache: &mut UiCache) {
 
 fn refresh_queue_cache(ctx: &Ctx, cache: &mut UiCache) {
     cache.last_queue = Some(refresh_queue(ctx));
+}
+
+fn write_credentials_file(data_dir: &Path, api_key: &str) -> Result<(), String> {
+    let trimmed = api_key.trim();
+    if trimmed.is_empty() {
+        return Err("API key is empty".into());
+    }
+    std::fs::create_dir_all(data_dir).map_err(|e| format!("create data dir: {e}"))?;
+    let path = data_dir.join("credentials.json");
+    let text = serde_json::to_string_pretty(&json!({ "api_key": trimmed }))
+        .map_err(|e| format!("encode credentials: {e}"))?;
+    std::fs::write(&path, text).map_err(|e| format!("write credentials: {e}"))?;
+    Ok(())
+}
+
+fn clear_credentials_file(data_dir: &Path) -> Result<(), String> {
+    let path = data_dir.join("credentials.json");
+    if path.exists() {
+        std::fs::remove_file(&path).map_err(|e| format!("remove credentials: {e}"))?;
+    }
+    Ok(())
 }
 
 pub fn refresh_feed(ctx: &Ctx) -> Value {
@@ -165,6 +189,28 @@ fn moltbook_settings(
         "API-Schluessel: credentials.json oder MOLTBOOK_API_KEY (niemals in Logs)."
     } else {
         "API key: credentials.json or MOLTBOOK_API_KEY (never logged)."
+    });
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut state.api_key_draft)
+                .password(true)
+                .hint_text("Paste Moltbook API key"),
+        );
+        if ui.button("Save to credentials.json").clicked() {
+            match write_credentials_file(&data_dir, &state.api_key_draft) {
+                Ok(()) => {
+                    state.api_key_draft.clear();
+                    cache.status_line = "Credentials saved (re-read on next feed/send).".into();
+                }
+                Err(e) => cache.status_line = format!("Credentials error: {e}"),
+            }
+        }
+        if ui.button("Clear stored key").clicked() {
+            match clear_credentials_file(&data_dir) {
+                Ok(()) => cache.status_line = "credentials.json removed.".into(),
+                Err(e) => cache.status_line = format!("Clear error: {e}"),
+            }
+        }
     });
 
     if ui.checkbox(demo_on_next_launch, "Demo fixtures on next launch (ui.json)").changed() {

@@ -31,7 +31,9 @@ cargo run -p moltcraft-app -- --smoke
 cargo run -p moltcraft-mcp -- --demo feed --json
 ```
 
-API key (live only): `%LOCALAPPDATA%\moltcraft\credentials.json` with `{"api_key":"..."}` or env `MOLTBOOK_API_KEY`. Status reports **SET/unset** only.
+API key (live only): **Settings > Moltbook** in the app, or `%LOCALAPPDATA%\moltcraft\credentials.json` with `{"api_key":"..."}`, or env `MOLTBOOK_API_KEY`. Status reports **SET/unset** only; live HTTP re-reads the key from disk/env on each send/feed.
+
+Shared UI crates (`craft-ai-ui`, `craft-biz-ui`) are **git-pinned** in `Cargo.toml` for standalone clones. On the fleet drive, optional `[patch]` entries in `D:\Dev\repos\.cargo\config.toml` can point those git deps at sibling checkouts (`aicraft`, `craft-biz`).
 
 ## Safety (summary)
 

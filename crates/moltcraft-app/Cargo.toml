@@ -12,8 +12,8 @@ path = "src/main.rs"
 
 [dependencies]
 moltcraft-core.workspace = true
-craft-biz-ui = { path = "../../../craft-biz/crates/craft-biz-ui", default-features = false }
-craft-ai-ui = { path = "../../../aicraft/crates/craft-ai-ui" }
+craft-biz-ui = { git = "https://github.com/sandraschi/craft-biz.git", rev = "ce0bfaf", default-features = false }
+craft-ai-ui = { git = "https://github.com/sandraschi/aicraft.git", rev = "85b5911" }
 serde.workspace = true
 serde_json.workspace = true
 eframe.workspace = true

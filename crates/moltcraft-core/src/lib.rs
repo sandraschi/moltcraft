@@ -17,5 +17,5 @@ pub mod store;
 pub mod triage;
 
 pub use commands::{dispatch, Command};
-pub use ctx::{default_data_dir, Ctx};
+pub use ctx::{default_data_dir, read_moltbook_api_key, Ctx};
 pub use error::{MoltError, Result};

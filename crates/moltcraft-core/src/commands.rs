@@ -96,7 +96,7 @@ pub fn dispatch(ctx: &Ctx, cmd: Command) -> Value {
 }
 
 fn client(ctx: &Ctx) -> MoltbookClient<&dyn crate::client::Transport> {
-    MoltbookClient::new(ctx.transport.as_ref(), ctx.api_key.clone())
+    MoltbookClient::new(ctx.transport.as_ref(), ctx.resolved_api_key())
 }
 
 impl crate::client::Transport for &dyn crate::client::Transport {
@@ -182,7 +182,7 @@ fn run(ctx: &Ctx, cmd: Command) -> Result<Value> {
             if on && ctx.demo {
                 return Err(MoltError::Blocked("demo mode can never send live".into()));
             }
-            if on && ctx.api_key.is_none() {
+            if on && ctx.resolved_api_key().is_none() {
                 return Err(MoltError::Blocked("no Moltbook API key configured".into()));
             }
             ctx.store.kv_set("live_sends", if on { "1" } else { "0" })?;
@@ -226,7 +226,7 @@ fn status(ctx: &Ctx) -> Result<Value> {
         "demo": ctx.demo,
         "live_sends": ctx.live_sends(),
         "killed": ctx.killed(),
-        "api_key": if ctx.api_key.is_some() { "SET" } else { "unset" },
+        "api_key": if ctx.resolved_api_key().is_some() { "SET" } else { "unset" },
         "drafts": by,
         "posts_stored": ctx.store.posts(10_000)?.len(),
         "budget": ctx.budget_state()?,
