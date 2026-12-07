@@ -9,18 +9,25 @@ use crate::triage::truncate_chars;
 use serde_json::Value;
 use std::path::Path;
 
-pub const HN_FRONT_PAGE_URL: &str = "https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=30";
+pub const HN_FRONT_PAGE_URL: &str =
+    "https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=30";
 
 fn domain_of(url: &str) -> Option<String> {
     let rest = url.split("://").nth(1)?;
     let host = rest.split(['/', '?', '#']).next()?;
     let host = host.strip_prefix("www.").unwrap_or(host);
-    if host.is_empty() { None } else { Some(host.to_lowercase()) }
+    if host.is_empty() {
+        None
+    } else {
+        Some(host.to_lowercase())
+    }
 }
 
 /// Parse the Algolia HN search response (`hits[]`).
 pub fn parse_hn_algolia(v: &Value) -> Vec<Inspiration> {
-    let Some(hits) = v.get("hits").and_then(Value::as_array) else { return vec![] };
+    let Some(hits) = v.get("hits").and_then(Value::as_array) else {
+        return vec![];
+    };
     hits.iter()
         .filter_map(|h| {
             let id = h.get("objectID").and_then(Value::as_str)?;
@@ -69,7 +76,12 @@ pub fn load_notes(dir: &Path) -> Result<Vec<Inspiration>> {
         }
         let text = std::fs::read_to_string(&path)?;
         let mut lines = text.lines();
-        let title = lines.next().unwrap_or_default().trim_start_matches('#').trim().to_string();
+        let title = lines
+            .next()
+            .unwrap_or_default()
+            .trim_start_matches('#')
+            .trim()
+            .to_string();
         if title.is_empty() {
             continue;
         }
@@ -116,7 +128,10 @@ mod tests {
 
     #[test]
     fn domain_extraction() {
-        assert_eq!(domain_of("https://sub.Host.io/a/b"), Some("sub.host.io".into()));
+        assert_eq!(
+            domain_of("https://sub.Host.io/a/b"),
+            Some("sub.host.io".into())
+        );
         assert_eq!(domain_of("not a url"), None);
     }
 
@@ -124,7 +139,10 @@ mod tests {
     fn notes_loader_reads_md_and_skips_underscore() {
         let dir = std::env::temp_dir().join(format!("moltcraft-notes-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
-        let _ = std::fs::write(dir.join("a.md"), "# SQLite WAL lesson\nWriter thread starved readers until WAL.");
+        let _ = std::fs::write(
+            dir.join("a.md"),
+            "# SQLite WAL lesson\nWriter thread starved readers until WAL.",
+        );
         let _ = std::fs::write(dir.join("_private.md"), "# secret\nnope");
         let _ = std::fs::write(dir.join("b.txt"), "ignored");
         let notes = load_notes(&dir).unwrap_or_default();
@@ -136,6 +154,8 @@ mod tests {
 
     #[test]
     fn missing_dir_is_empty_not_error() {
-        assert!(load_notes(Path::new("Z:/nope/nothing")).unwrap_or_default().is_empty());
+        assert!(load_notes(Path::new("Z:/nope/nothing"))
+            .unwrap_or_default()
+            .is_empty());
     }
 }

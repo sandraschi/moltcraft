@@ -16,7 +16,11 @@ pub struct Caps {
 
 impl Default for Caps {
     fn default() -> Self {
-        Self { post_gap_secs: 7200, comments_per_day: 15, comment_gap_secs: 60 }
+        Self {
+            post_gap_secs: 7200,
+            comments_per_day: 15,
+            comment_gap_secs: 60,
+        }
     }
 }
 
@@ -36,15 +40,24 @@ pub struct BudgetState {
 }
 
 pub fn state(caps: &Caps, sent: &[SentRecord], now: i64, penalty_until: i64) -> BudgetState {
-    let last_post = sent.iter().filter(|s| s.kind == DraftKind::Post).map(|s| s.ts).max();
-    let last_comment = sent.iter().filter(|s| s.kind == DraftKind::Comment).map(|s| s.ts).max();
+    let last_post = sent
+        .iter()
+        .filter(|s| s.kind == DraftKind::Post)
+        .map(|s| s.ts)
+        .max();
+    let last_comment = sent
+        .iter()
+        .filter(|s| s.kind == DraftKind::Comment)
+        .map(|s| s.ts)
+        .max();
     let day_ago = now.saturating_sub(86_400);
     let used = sent
         .iter()
         .filter(|s| s.kind == DraftKind::Comment && s.ts > day_ago)
         .count() as i64;
     let wait = |last: Option<i64>, gap: i64| -> i64 {
-        last.map(|t| (t.saturating_add(gap)).saturating_sub(now).max(0)).unwrap_or(0)
+        last.map(|t| (t.saturating_add(gap)).saturating_sub(now).max(0))
+            .unwrap_or(0)
     };
     BudgetState {
         post_wait_secs: wait(last_post, caps.post_gap_secs),
@@ -58,15 +71,19 @@ pub fn state(caps: &Caps, sent: &[SentRecord], now: i64, penalty_until: i64) -> 
 /// `Ok(())` if a send of `kind` is allowed now, else `Err(reason)`.
 pub fn check(kind: DraftKind, st: &BudgetState) -> std::result::Result<(), String> {
     if st.penalty_wait_secs > 0 {
-        return Err(format!("rate-limit penalty active for {}s (HTTP 429 earlier)", st.penalty_wait_secs));
+        return Err(format!(
+            "rate-limit penalty active for {}s (HTTP 429 earlier)",
+            st.penalty_wait_secs
+        ));
     }
     match kind {
         DraftKind::Post if st.post_wait_secs > 0 => {
             Err(format!("post cooldown: {}s remaining", st.post_wait_secs))
         }
-        DraftKind::Comment if st.comment_wait_secs > 0 => {
-            Err(format!("comment cooldown: {}s remaining", st.comment_wait_secs))
-        }
+        DraftKind::Comment if st.comment_wait_secs > 0 => Err(format!(
+            "comment cooldown: {}s remaining",
+            st.comment_wait_secs
+        )),
         DraftKind::Comment if st.comments_left_24h == 0 => {
             Err("daily comment cap reached".to_string())
         }
@@ -90,7 +107,10 @@ mod tests {
 
     #[test]
     fn post_gap_enforced() {
-        let sent = [SentRecord { ts: NOW - 600, kind: DraftKind::Post }];
+        let sent = [SentRecord {
+            ts: NOW - 600,
+            kind: DraftKind::Post,
+        }];
         let st = state(&Caps::default(), &sent, NOW, 0);
         assert_eq!(st.post_wait_secs, 6600);
         assert!(check(DraftKind::Post, &st).is_err());
@@ -99,21 +119,36 @@ mod tests {
 
     #[test]
     fn comment_gap_and_daily_cap() {
-        let caps = Caps { comments_per_day: 3, ..Caps::default() };
+        let caps = Caps {
+            comments_per_day: 3,
+            ..Caps::default()
+        };
         let sent: Vec<SentRecord> = (0..3)
-            .map(|i| SentRecord { ts: NOW - 3600 - i * 100, kind: DraftKind::Comment })
+            .map(|i| SentRecord {
+                ts: NOW - 3600 - i * 100,
+                kind: DraftKind::Comment,
+            })
             .collect();
         let st = state(&caps, &sent, NOW, 0);
         assert_eq!(st.comments_left_24h, 0);
-        assert_eq!(check(DraftKind::Comment, &st), Err("daily comment cap reached".into()));
-        let recent = [SentRecord { ts: NOW - 10, kind: DraftKind::Comment }];
+        assert_eq!(
+            check(DraftKind::Comment, &st),
+            Err("daily comment cap reached".into())
+        );
+        let recent = [SentRecord {
+            ts: NOW - 10,
+            kind: DraftKind::Comment,
+        }];
         let st2 = state(&Caps::default(), &recent, NOW, 0);
         assert_eq!(st2.comment_wait_secs, 50);
     }
 
     #[test]
     fn old_comments_roll_out_of_window() {
-        let sent = [SentRecord { ts: NOW - 90_000, kind: DraftKind::Comment }];
+        let sent = [SentRecord {
+            ts: NOW - 90_000,
+            kind: DraftKind::Comment,
+        }];
         let st = state(&Caps::default(), &sent, NOW, 0);
         assert_eq!(st.comments_used_24h, 0);
     }

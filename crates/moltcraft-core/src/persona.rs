@@ -30,7 +30,11 @@ impl Persona {
         match std::fs::read_to_string(path) {
             Ok(t) => {
                 let p = Self::parse(&t);
-                Ok(if p.name.is_empty() { Self::bundled() } else { p })
+                Ok(if p.name.is_empty() {
+                    Self::bundled()
+                } else {
+                    p
+                })
             }
             Err(_) => Ok(Self::bundled()),
         }
@@ -52,7 +56,13 @@ impl Persona {
                 avoid = split_list(v);
             }
         }
-        Persona { name, bio, topics, avoid, text: text.to_string() }
+        Persona {
+            name,
+            bio,
+            topics,
+            avoid,
+            text: text.to_string(),
+        }
     }
 }
 
@@ -78,7 +88,8 @@ mod tests {
 
     #[test]
     fn missing_file_falls_back_to_bundled() {
-        let p = Persona::load_or_bundled(Path::new("Z:/definitely/not/here.md")).unwrap_or_else(|_| Persona::bundled());
+        let p = Persona::load_or_bundled(Path::new("Z:/definitely/not/here.md"))
+            .unwrap_or_else(|_| Persona::bundled());
         assert_eq!(p.name, "Inugami");
     }
 }

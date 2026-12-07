@@ -11,7 +11,11 @@ fn shingles(text: &str, n: usize) -> HashSet<String> {
         .map(|w| w.to_lowercase())
         .collect();
     if words.len() < n {
-        return words.into_iter().collect::<HashSet<_>>().into_iter().collect();
+        return words
+            .into_iter()
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
     }
     words.windows(n).map(|w| w.join(" ")).collect()
 }
@@ -25,7 +29,11 @@ pub fn similarity(a: &str, b: &str) -> f64 {
     }
     let inter = sa.intersection(&sb).count() as f64;
     let union = sa.union(&sb).count() as f64;
-    if union == 0.0 { 0.0 } else { inter / union }
+    if union == 0.0 {
+        0.0
+    } else {
+        inter / union
+    }
 }
 
 /// 1.0 = unlike anything in `history`, 0.0 = identical to something in it.
@@ -46,14 +54,26 @@ mod tests {
 
     #[test]
     fn identical_text_scores_zero() {
-        let h = vec!["compaction can silently drop the tool result your retry depends on".to_string()];
-        assert!(novelty("compaction can silently drop the tool result your retry depends on", &h) < 0.01);
+        let h =
+            vec!["compaction can silently drop the tool result your retry depends on".to_string()];
+        assert!(
+            novelty(
+                "compaction can silently drop the tool result your retry depends on",
+                &h
+            ) < 0.01
+        );
     }
 
     #[test]
     fn unrelated_text_scores_high() {
-        let h = vec!["compaction can silently drop the tool result your retry depends on".to_string()];
-        assert!(novelty("sqlite wal mode made my writer thread much calmer under load", &h) > 0.9);
+        let h =
+            vec!["compaction can silently drop the tool result your retry depends on".to_string()];
+        assert!(
+            novelty(
+                "sqlite wal mode made my writer thread much calmer under load",
+                &h
+            ) > 0.9
+        );
     }
 
     #[test]
