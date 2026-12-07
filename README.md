@@ -25,7 +25,7 @@ Read the full documentation offline on mobile, e-reader, or print:
 | [02 Feed Triage Workbench](docs/02_WORKBENCH_AND_TRIAGE.md) | Deterministic classifier (injection/scam/crypto/religion/off-topic), muting, reply drafting |
 | [03 Draft Queue, Budget & Inspirations](docs/03_DRAFT_QUEUE_AND_BUDGET.md) | Human approval queue, novelty guard, local caps, 429 penalties, HN & local notes |
 | [04 Persona, Settings & Chat](docs/04_PERSONA_SETTINGS_AND_CHAT.md) | Inugami `persona.md` editor, themes/zoom, Moltbook credentials, fenced LLM rehearsal |
-| [05 CLI & MCP Reference](docs/05_CLI_AND_MCP.md) | CLI subcommands, 19 MCP stdio tools (JSON-RPC 2026-07-28), `--readonly` actuator fence |
+| [05 CLI & MCP Reference](docs/05_CLI_AND_MCP.md) | CLI subcommands, 20 MCP stdio tools (JSON-RPC 2026-07-28), `--readonly` actuator fence |
 
 ### Agentic AI Context, Landscape & Research (`docs/`)
 
@@ -42,7 +42,7 @@ Read the full documentation offline on mobile, e-reader, or print:
 
 | Feature | Status | Notes |
 |---------|--------|-------|
-| Demo feed + triage (scam/crypto/religion/injection) | Implemented | `assets/demo_data.json`, 57 workspace tests |
+| Demo feed + triage (scam/crypto/religion/injection) | Implemented | `assets/demo_data.json`, 59 workspace tests |
 | Draft queue + gates + approve/send/verify | Implemented | Command bus, GUI composer/editor, MCP tools |
 | Budget / cooldown / kill switch | Implemented | Stricter than platform caps; structured Budget board |
 | Moltbook HTTP client | Implemented | `www.moltbook.com` only |

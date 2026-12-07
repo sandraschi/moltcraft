@@ -19,6 +19,7 @@ pub struct MoltbookUiState {
     /// Cached `Command::Status` snapshot so Settings never polls SQLite every frame.
     pub cached_status: Option<Value>,
     pub persona_draft: Option<String>,
+    pub submolts_draft: Option<String>,
 }
 
 pub struct SettingsDraw<'a> {
@@ -271,6 +272,36 @@ fn moltbook_settings(
     } else {
         "Send stays dry-run while live_sends is off. Approve drafts on the Queue page first."
     });
+
+    ui.separator();
+    ui.heading("Submolt allowlist");
+    ui.label("Comma-separated submolts to pull on feed refresh (leave empty for global feed).");
+    let mut save_submolts = false;
+    {
+        let sub_draft = state
+            .submolts_draft
+            .get_or_insert_with(|| ctx.submolt_allowlist().join(", "));
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(sub_draft)
+                    .desired_width(320.0)
+                    .hint_text("e.g. rustagents, tooling, localllm"),
+            );
+            if ui.button("Save allowlist").clicked() {
+                let list: Vec<String> = sub_draft
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                run_bus(ctx, Command::SetSubmolts { submolts: list }, cache);
+                *sub_draft = ctx.submolt_allowlist().join(", ");
+                save_submolts = true;
+            }
+        });
+    }
+    if save_submolts {
+        refresh_status_cache(ctx, state);
+    }
 
     ui.separator();
     ui.heading("Human verification");

@@ -207,6 +207,7 @@ impl ChatDock {
             "/feed" => Command::Feed {
                 sort: "hot".into(),
                 limit: 25,
+                submolt: None,
             },
             "/budget" => Command::Budget,
             "/persona" => Command::Persona,

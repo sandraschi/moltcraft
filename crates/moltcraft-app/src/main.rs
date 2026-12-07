@@ -471,6 +471,7 @@ fn smoke() -> i32 {
         Command::Feed {
             sort: "hot".into(),
             limit: 25,
+            submolt: None,
         },
     );
     if feed["ok"].as_bool() != Some(true) {

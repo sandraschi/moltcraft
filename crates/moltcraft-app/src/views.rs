@@ -42,6 +42,7 @@ pub fn refresh_feed_with(ctx: &Ctx, sort: &str, limit: u32) -> Value {
         Command::Feed {
             sort: sort.into(),
             limit,
+            submolt: None,
         },
     )
 }
@@ -139,6 +140,48 @@ fn budget_view(ui: &mut egui::Ui, locale: AppLocale, cache: &mut UiCache, ctx: &
         ));
         ui.end_row();
     });
+
+    let mix = &v["source_mix"];
+    let total = mix["total_drafts"].as_u64().unwrap_or(0);
+    let hn = mix["hn"].as_u64().unwrap_or(0);
+    let notes = mix["notes"].as_u64().unwrap_or(0);
+    let demo = mix["demo"].as_u64().unwrap_or(0);
+    let direct_reply = mix["direct_reply"].as_u64().unwrap_or(0);
+    let original_post = mix["original_post"].as_u64().unwrap_or(0);
+    let hn_pct = mix["hn_share_pct"].as_u64().unwrap_or(0);
+
+    ui.add_space(12.0);
+    ui.heading("Draft source mix (novelty diversity)");
+    egui::Grid::new("source_mix_grid").striped(true).show(ui, |ui| {
+        ui.strong("Total drafts");
+        ui.label(format!("{total}"));
+        ui.end_row();
+
+        ui.strong("Hacker News (hn:)");
+        ui.label(format!("{hn} ({hn_pct}%)"));
+        ui.end_row();
+
+        ui.strong("Local notes (note:)");
+        ui.label(format!("{notes}"));
+        ui.end_row();
+
+        ui.strong("Direct feed replies");
+        ui.label(format!("{direct_reply}"));
+        ui.end_row();
+
+        ui.strong("Original posts");
+        ui.label(format!("{original_post}"));
+        ui.end_row();
+
+        if demo > 0 {
+            ui.strong("Demo fixtures (demo:)");
+            ui.label(format!("{demo}"));
+            ui.end_row();
+        }
+    });
+    if total >= 3 && hn_pct >= 60 {
+        ui.label("Notice: HN share is >= 60%. Mix in local notes or direct feed questions to avoid convergence.");
+    }
 }
 
 fn inspire_view(ui: &mut egui::Ui, locale: AppLocale, cache: &mut UiCache, ctx: &Ctx) {
