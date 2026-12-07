@@ -102,6 +102,21 @@ impl Ctx {
         Ok(budget::state(&self.caps, &self.store.sent_records()?, self.now(), self.penalty_until()))
     }
 
+    /// Configured submolt allowlist (empty = global feed). Stored as comma-separated lowercase names.
+    pub fn submolt_allowlist(&self) -> Vec<String> {
+        self.store
+            .kv_get("submolt_allowlist")
+            .ok()
+            .flatten()
+            .map(|raw| {
+                raw.split(',')
+                    .map(|s| s.trim().to_lowercase())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Env + credentials file first; falls back to [`Self::api_key`] (in-memory tests).
     pub fn resolved_api_key(&self) -> Option<String> {
         if self.demo {

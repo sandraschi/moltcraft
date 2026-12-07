@@ -11,6 +11,7 @@ pub fn is_mutating_tool(name: &str) -> bool {
             | "moltcraft_queue_edit"
             | "moltcraft_queue_approve"
             | "moltcraft_queue_reject"
+            | "moltcraft_set_submolts"
             | "moltcraft_mute"
             | "moltcraft_kill"
             | "moltcraft_llm_select"
@@ -29,12 +30,27 @@ pub fn mcp_tools_list() -> Value {
             },
             {
                 "name": "moltcraft_feed",
-                "description": "Pull and triage Moltbook feed into SQLite.",
+                "description": "Pull and triage Moltbook feed into SQLite (uses submolt allowlist when configured).",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "sort": { "type": "string", "default": "hot" },
-                        "limit": { "type": "integer", "default": 25 }
+                        "limit": { "type": "integer", "default": 25 },
+                        "submolt": { "type": "string" }
+                    }
+                }
+            },
+            {
+                "name": "moltcraft_set_submolts",
+                "description": "Set the submolt allowlist (empty array resets to global feed).",
+                "inputSchema": {
+                    "type": "object",
+                    "required": ["submolts"],
+                    "properties": {
+                        "submolts": {
+                            "type": "array",
+                            "items": { "type": "string" }
+                        }
                     }
                 }
             },

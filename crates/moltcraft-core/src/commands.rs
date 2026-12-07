@@ -25,6 +25,11 @@ pub enum Command {
         sort: String,
         #[serde(default = "d_limit")]
         limit: u32,
+        #[serde(default)]
+        submolt: Option<String>,
+    },
+    SetSubmolts {
+        submolts: Vec<String>,
     },
     Posts {
         #[serde(default = "d_limit")]
@@ -114,7 +119,8 @@ fn triage_cfg(ctx: &Ctx) -> TriageConfig {
 fn run(ctx: &Ctx, cmd: Command) -> Result<Value> {
     match cmd {
         Command::Status => status(ctx),
-        Command::Feed { sort, limit } => feed(ctx, &sort, limit),
+        Command::Feed { sort, limit, submolt } => feed(ctx, &sort, limit, submolt.as_deref()),
+        Command::SetSubmolts { submolts } => set_submolts(ctx, &submolts),
         Command::Posts { limit } => {
             let items: Vec<Value> = ctx.store.posts(limit.clamp(1, 200))?.iter().map(|(p, v)| post_json(p, v)).collect();
             Ok(json!({"items": items}))
@@ -163,7 +169,14 @@ fn run(ctx: &Ctx, cmd: Command) -> Result<Value> {
         Command::Verify { id, answer } => verify(ctx, id, &answer),
         Command::Budget => {
             let st = ctx.budget_state()?;
-            Ok(json!({"caps": ctx.caps, "state": st, "live_sends": ctx.live_sends(), "killed": ctx.killed()}))
+            let mix = source_mix(ctx)?;
+            Ok(json!({
+                "caps": ctx.caps,
+                "state": st,
+                "live_sends": ctx.live_sends(),
+                "killed": ctx.killed(),
+                "source_mix": mix
+            }))
         }
         Command::Mute { name } => {
             ctx.store.mute(&name)?;
@@ -242,21 +255,119 @@ fn status(ctx: &Ctx) -> Result<Value> {
         "live_sends": ctx.live_sends(),
         "killed": ctx.killed(),
         "api_key": if ctx.resolved_api_key().is_some() { "SET" } else { "unset" },
+        "submolt_allowlist": ctx.submolt_allowlist(),
         "drafts": by,
         "posts_stored": ctx.store.posts(10_000)?.len(),
         "budget": ctx.budget_state()?,
     }))
 }
 
-fn feed(ctx: &Ctx, sort: &str, limit: u32) -> Result<Value> {
+fn valid_submolt(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+fn set_submolts(ctx: &Ctx, raw: &[String]) -> Result<Value> {
+    let mut clean: Vec<String> = Vec::new();
+    for item in raw {
+        let s = item.trim().to_lowercase();
+        if s.is_empty() {
+            continue;
+        }
+        if !valid_submolt(&s) {
+            return Err(MoltError::Invalid(format!("bad submolt name '{s}'")));
+        }
+        if !clean.contains(&s) {
+            clean.push(s);
+        }
+    }
+    let joined = clean.join(",");
+    ctx.store.kv_set("submolt_allowlist", &joined)?;
+    ctx.store.audit("set_submolts", if joined.is_empty() { "(global)" } else { &joined })?;
+    Ok(json!({"submolt_allowlist": clean}))
+}
+
+fn source_mix(ctx: &Ctx) -> Result<Value> {
+    let drafts = ctx.store.drafts(None)?;
+    let mut hn = 0usize;
+    let mut notes = 0usize;
+    let mut demo = 0usize;
+    let mut direct_reply = 0usize;
+    let mut original_post = 0usize;
+    for d in &drafts {
+        if d.refs.iter().any(|r| r.starts_with("hn:")) {
+            hn += 1;
+        } else if d.refs.iter().any(|r| r.starts_with("note:")) {
+            notes += 1;
+        } else if d.refs.iter().any(|r| r.starts_with("demo:")) {
+            demo += 1;
+        } else if d.kind == DraftKind::Comment {
+            direct_reply += 1;
+        } else {
+            original_post += 1;
+        }
+    }
+    let total = drafts.len();
+    let hn_share_pct = (hn * 100 + total / 2).checked_div(total).unwrap_or(0);
+    Ok(json!({
+        "total_drafts": total,
+        "hn": hn,
+        "notes": notes,
+        "demo": demo,
+        "direct_reply": direct_reply,
+        "original_post": original_post,
+        "hn_share_pct": hn_share_pct
+    }))
+}
+
+fn feed(ctx: &Ctx, sort: &str, limit: u32, explicit_submolt: Option<&str>) -> Result<Value> {
+    let allowlist = ctx.submolt_allowlist();
+    let target_submolts: Vec<String> = match explicit_submolt.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(s) => {
+            let lower = s.to_lowercase();
+            if !valid_submolt(&lower) {
+                return Err(MoltError::Invalid(format!("bad submolt name '{s}'")));
+            }
+            vec![lower]
+        }
+        None => allowlist,
+    };
+
     let posts = if ctx.demo {
-        demo::demo_posts()?
-    } else {
+        let all = demo::demo_posts()?;
+        if target_submolts.is_empty() {
+            all
+        } else {
+            all.into_iter()
+                .filter(|p| target_submolts.contains(&p.submolt.to_lowercase()))
+                .collect()
+        }
+    } else if target_submolts.is_empty() {
         client(ctx).feed(sort, limit, None).inspect_err(|e| {
             if let MoltError::RateLimited(s) = e {
                 let _ = ctx.store.kv_set("penalty_until", &(ctx.now() + *s as i64).to_string());
             }
         })?
+    } else {
+        let c = client(ctx);
+        let mut combined: Vec<Post> = Vec::new();
+        let mut seen_ids: Vec<String> = Vec::new();
+        for sub in &target_submolts {
+            let batch = c.feed(sort, limit, Some(sub)).inspect_err(|e| {
+                if let MoltError::RateLimited(s) = e {
+                    let _ = ctx.store.kv_set("penalty_until", &(ctx.now() + *s as i64).to_string());
+                }
+            })?;
+            for p in batch {
+                if !seen_ids.contains(&p.id) {
+                    seen_ids.push(p.id.clone());
+                    combined.push(p);
+                }
+            }
+        }
+        combined
     };
     let cfg = triage_cfg(ctx);
     let mutes = ctx.store.mutes()?;

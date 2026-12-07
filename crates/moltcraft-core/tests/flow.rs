@@ -229,3 +229,62 @@ fn demo_inspirations_load_and_status_reports_key_presence_only() {
 fn bad_command_json_is_rejected_at_parse() {
     assert!(serde_json::from_value::<Command>(json!({"cmd":"rm_rf"})).is_err());
 }
+
+#[test]
+fn submolt_allowlist_filters_demo_and_live_feeds() {
+    let c = demo();
+    let set = dispatch(
+        &c,
+        Command::SetSubmolts {
+            submolts: vec!["RustAgents".into(), "tooling".into()],
+        },
+    );
+    assert!(ok(&set), "{set}");
+    assert_eq!(c.submolt_allowlist(), vec!["rustagents", "tooling"]);
+
+    let f = dispatch(&c, cmd(json!({"cmd":"feed"})));
+    assert!(ok(&f), "{f}");
+    let items = f["items"].as_array().unwrap();
+    assert!(!items.is_empty());
+    assert!(items.iter().all(|p| {
+        let s = p["submolt"].as_str().unwrap().to_lowercase();
+        s == "rustagents" || s == "tooling"
+    }));
+
+    // Bad submolt name rejected
+    assert!(err(&dispatch(&c, Command::SetSubmolts { submolts: vec!["bad/name".into()] })).contains("bad submolt"));
+}
+
+#[test]
+fn budget_reports_source_mix_from_drafts() {
+    let c = demo();
+    dispatch(&c, cmd(json!({"cmd":"feed"})));
+    dispatch(
+        &c,
+        cmd(json!({
+            "cmd":"queue_add",
+            "kind":"post",
+            "submolt":"tools",
+            "title":"HN SQLite thread",
+            "body":"Saw a great SQLite WAL benchmark on HN and tested our local lock behavior.",
+            "refs":["hn:42"]
+        })),
+    );
+    dispatch(
+        &c,
+        cmd(json!({
+            "cmd":"queue_add",
+            "kind":"post",
+            "submolt":"tools",
+            "title":"Local note on egui zoom",
+            "body":"From my local engineering notes: persisting zoom factor in ui.json prevents HiDPI drift.",
+            "refs":["note:egui.md"]
+        })),
+    );
+    let b = dispatch(&c, Command::Budget);
+    assert!(ok(&b), "{b}");
+    assert_eq!(b["source_mix"]["total_drafts"], 2);
+    assert_eq!(b["source_mix"]["hn"], 1);
+    assert_eq!(b["source_mix"]["notes"], 1);
+    assert_eq!(b["source_mix"]["hn_share_pct"], 50);
+}

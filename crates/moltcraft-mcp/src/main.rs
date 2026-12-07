@@ -49,6 +49,9 @@ enum Cmd {
         sort: String,
         #[arg(long, default_value_t = 25)]
         limit: u32,
+        /// Optional single submolt override (otherwise uses configured allowlist or global feed).
+        #[arg(long)]
+        submolt: Option<String>,
     },
     /// Remaining posts/comments and cooldown windows.
     Budget,
@@ -134,7 +137,7 @@ fn run_cli(cli: Cli) -> Result<Value, MoltError> {
             ));
         }
         Cmd::Status => Command::Status,
-        Cmd::Feed { sort, limit } => Command::Feed { sort, limit },
+        Cmd::Feed { sort, limit, submolt } => Command::Feed { sort, limit, submolt },
         Cmd::Budget => Command::Budget,
         Cmd::Agent => Command::AgentStatus,
         Cmd::Exec { file, command } => parse_command(&read_command_text(file, command)?)?,

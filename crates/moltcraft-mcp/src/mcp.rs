@@ -99,7 +99,19 @@ pub fn handle_mcp_call(ctx: &Ctx, name: &str, args: &Value, readonly: bool) -> V
                 .and_then(Value::as_u64)
                 .unwrap_or(25)
                 .clamp(1, 100) as u32;
-            dispatch(ctx, Command::Feed { sort, limit })
+            let submolt = arg_opt_str(args, "submolt");
+            dispatch(ctx, Command::Feed { sort, limit, submolt })
+        }
+        "moltcraft_set_submolts" => {
+            let Some(arr) = args.get("submolts").and_then(Value::as_array) else {
+                return tool_result(&json!({"ok": false, "error": "missing or invalid 'submolts' array"}));
+            };
+            let submolts: Vec<String> = arr
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect();
+            dispatch(ctx, Command::SetSubmolts { submolts })
         }
         "moltcraft_inspire" => {
             let source = args
@@ -474,5 +486,20 @@ mod tests {
             false,
         );
         assert_eq!(edit["isError"], false);
+
+        let sub = handle_mcp_call(
+            &ctx,
+            "moltcraft_set_submolts",
+            &json!({"submolts": ["rustagents", "tooling"]}),
+            false,
+        );
+        assert_eq!(sub["isError"], false);
+        let sub_ro = handle_mcp_call(
+            &ctx,
+            "moltcraft_set_submolts",
+            &json!({"submolts": ["rustagents"]}),
+            true,
+        );
+        assert_eq!(sub_ro["isError"], true);
     }
 }
