@@ -1,8 +1,8 @@
 use crate::shell::{AppLocale, Page};
 use crate::views::{refresh_queue, run_bus, UiCache};
 use craft_ai_ui::LlmSettingsPanel;
-use craft_biz_ui::skins::{skin_settings_card, SkinState};
-use eframe::egui;
+use craft_biz_ui::skins::{skin_card, skin_settings_card, SkinState};
+use eframe::egui::{self, RichText};
 use moltcraft_core::persona::Persona;
 use moltcraft_core::{default_data_dir, dispatch, Command, Ctx};
 use serde_json::{json, Value};
@@ -62,48 +62,96 @@ fn refresh_status_cache(ctx: &Ctx, state: &mut MoltbookUiState) {
 }
 
 pub fn settings_page(ui: &mut egui::Ui, draw: &mut SettingsDraw<'_>) {
-    ui.heading(Page::Settings.label(draw.locale));
-    ui.label(format!("UI language: {}", draw.locale.label()));
-    ui.horizontal_wrapped(|ui| {
-        let labels = ["Appearance", "Moltbook", "Persona", "LLM"];
-        for (i, name) in labels.iter().enumerate() {
-            if ui.selectable_label(*draw.tab == i, *name).clicked() {
-                *draw.tab = i;
-            }
-        }
-    });
-    ui.separator();
-    match *draw.tab {
-        0 => {
-            skin_settings_card(ui, draw.skin);
-            ui.add_space(8.0);
-            ui.label(if draw.locale == AppLocale::Deutsch {
-                "Skins werden in %LOCALAPPDATA%\\moltcraft\\skin.json gespeichert."
-            } else {
-                "Skins persist under %LOCALAPPDATA%\\moltcraft\\skin.json."
-            });
-        }
-        1 => moltbook_settings(
-            ui,
-            draw.locale,
-            draw.cache,
-            draw.ctx,
-            draw.moltbook,
-            draw.demo_on_next_launch,
-            draw.on_save_demo_flag,
-        ),
-        2 => persona_settings(ui, draw.cache, draw.ctx, draw.moltbook),
-        _ => draw.llm.show(ui),
-    }
-    ui.separator();
-    ui.label("Last bus status:");
-    let mut text = draw.cache.status_line.clone();
-    ui.add(
-        egui::TextEdit::multiline(&mut text)
-            .desired_rows(2)
-            .desired_width(f32::INFINITY)
-            .interactive(false),
+    let palette = draw.skin.palette();
+    ui.label(
+        RichText::new(Page::Settings.label(draw.locale))
+            .size(22.0)
+            .strong()
+            .color(palette.text_primary),
     );
+    ui.label(
+        RichText::new(format!(
+            "UI language: {}  |  Active skin: {}",
+            draw.locale.label(),
+            draw.skin.skin.label()
+        ))
+        .size(12.5)
+        .color(palette.text_secondary),
+    );
+    ui.add_space(6.0);
+    skin_card(ui, &palette, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.horizontal_wrapped(|ui| {
+            let labels = ["Appearance & Skins", "Moltbook", "Persona (Inugami)", "LLM"];
+            for (i, name) in labels.iter().enumerate() {
+                if ui.selectable_label(*draw.tab == i, *name).clicked() {
+                    *draw.tab = i;
+                }
+            }
+        });
+    });
+    ui.add_space(8.0);
+    egui::ScrollArea::vertical()
+        .id_salt("settings_body_scroll")
+        .show(ui, |ui| {
+            match *draw.tab {
+                0 => {
+                    skin_settings_card(ui, draw.skin);
+                    ui.add_space(8.0);
+                    skin_card(ui, &palette, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.label(if draw.locale == AppLocale::Deutsch {
+                            "Skins werden in %LOCALAPPDATA%\\moltcraft\\skin.json gespeichert. Beim Erststart wird automatisch Club Midnight (Inugami) geladen."
+                        } else {
+                            "Skins persist under %LOCALAPPDATA%\\moltcraft\\skin.json. First launch defaults to Club Midnight (Inugami)."
+                        });
+                    });
+                }
+                1 => {
+                    skin_card(ui, &palette, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        moltbook_settings(
+                            ui,
+                            draw.locale,
+                            draw.cache,
+                            draw.ctx,
+                            draw.moltbook,
+                            draw.demo_on_next_launch,
+                            draw.on_save_demo_flag,
+                        );
+                    });
+                }
+                2 => {
+                    skin_card(ui, &palette, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        persona_settings(ui, draw.cache, draw.ctx, draw.moltbook);
+                    });
+                }
+                _ => {
+                    skin_card(ui, &palette, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        draw.llm.show(ui);
+                    });
+                }
+            }
+            ui.add_space(8.0);
+            skin_card(ui, &palette, |ui| {
+                ui.set_min_width(ui.available_width());
+                let lbl = ui.label(
+                    RichText::new("Last bus status:")
+                        .size(12.0)
+                        .color(palette.text_secondary),
+                );
+                let mut text = draw.cache.status_line.clone();
+                ui.add(
+                    egui::TextEdit::multiline(&mut text)
+                        .desired_rows(2)
+                        .desired_width(f32::INFINITY)
+                        .interactive(false),
+                )
+                .labelled_by(lbl.id);
+            });
+        });
 }
 
 fn persona_settings(
@@ -202,7 +250,10 @@ fn moltbook_settings(
     });
 
     if ui
-        .checkbox(demo_on_next_launch, "Demo fixtures on next launch (ui.json)")
+        .checkbox(
+            demo_on_next_launch,
+            "Demo fixtures on next launch (ui.json)",
+        )
         .changed()
     {
         *on_save_demo_flag = true;
@@ -343,10 +394,7 @@ fn pending_verification_panel(
                 }
                 ui.separator();
                 ui.label(format!("Draft #{id} awaits verification"));
-                if let Some(ch) = item
-                    .get("verification_challenge")
-                    .and_then(Value::as_str)
-                {
+                if let Some(ch) = item.get("verification_challenge").and_then(Value::as_str) {
                     ui.label("Challenge:");
                     ui.monospace(ch);
                 }

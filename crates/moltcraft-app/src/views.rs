@@ -1,7 +1,8 @@
 use crate::feed_ui::{feed_view, FeedUiState};
 use crate::queue_ui::{queue_view, QueueUiState};
-use crate::shell::{AppLocale, Page};
-use eframe::egui;
+use crate::shell::{pill_badge, AppLocale, Page};
+use craft_biz_ui::skins::{luminous_kpi_grid, skin_card, HeroKpi, SkinPalette};
+use eframe::egui::{self, Color32, RichText};
 use moltcraft_core::{dispatch, Command, Ctx};
 use serde_json::Value;
 
@@ -64,82 +65,75 @@ pub fn refresh_inspire(ctx: &Ctx, source: &str) -> Value {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn central_page(
     ui: &mut egui::Ui,
     page: Page,
     locale: AppLocale,
+    palette: &SkinPalette,
     cache: &mut UiCache,
     ctx: &Ctx,
     feed_ui: &mut FeedUiState,
     queue_ui: &mut QueueUiState,
 ) {
     match page {
-        Page::Feed => feed_view(ui, locale, cache, ctx, feed_ui),
-        Page::Budget => budget_view(ui, locale, cache, ctx),
-        Page::Queue => queue_view(ui, locale, cache, ctx, queue_ui),
-        Page::Inspirations => inspire_view(ui, locale, cache, ctx),
+        Page::Feed => feed_view(ui, locale, palette, cache, ctx, feed_ui),
+        Page::Budget => budget_view(ui, locale, palette, cache, ctx),
+        Page::Queue => queue_view(ui, locale, palette, cache, ctx, queue_ui),
+        Page::Inspirations => inspire_view(ui, locale, palette, cache, ctx),
         Page::Settings => {
             ui.label("Settings render from main.");
         }
     }
 }
 
-fn budget_view(ui: &mut egui::Ui, locale: AppLocale, cache: &mut UiCache, ctx: &Ctx) {
-    ui.heading(Page::Budget.label(locale));
-    if ui.button("Refresh budget").clicked() {
-        cache.last_budget = Some(refresh_budget(ctx));
-    }
+fn budget_view(
+    ui: &mut egui::Ui,
+    locale: AppLocale,
+    palette: &SkinPalette,
+    cache: &mut UiCache,
+    ctx: &Ctx,
+) {
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(Page::Budget.label(locale))
+                .size(22.0)
+                .strong()
+                .color(palette.text_primary),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("Refresh budget").clicked() {
+                cache.last_budget = Some(refresh_budget(ctx));
+            }
+        });
+    });
+    ui.label(
+        RichText::new(
+            "Local rate caps (stricter than platform), cooldowns, and source-diversity guard.",
+        )
+        .size(12.5)
+        .color(palette.text_secondary),
+    );
+    ui.add_space(8.0);
+
     let Some(v) = &cache.last_budget else {
-        ui.label("Click Refresh budget to load current send caps and cooldowns.");
+        skin_card(ui, palette, |ui| {
+            ui.label("Click Refresh budget to load current send caps and cooldowns.");
+        });
         return;
     };
     let st = &v["state"];
     let caps = &v["caps"];
     let killed = v["killed"].as_bool().unwrap_or(false);
     let live = v["live_sends"].as_bool().unwrap_or(false);
-
-    ui.separator();
-    egui::Grid::new("budget_grid").striped(true).show(ui, |ui| {
-        ui.strong("Kill switch");
-        ui.label(if killed { "ENGAGED (all sends blocked)" } else { "off" });
-        ui.end_row();
-
-        ui.strong("Live sends");
-        ui.label(if live { "ENABLED (approved drafts)" } else { "dry-run only" });
-        ui.end_row();
-
-        ui.strong("Comments (24h)");
-        ui.label(format!(
-            "{} used / {} cap ({} remaining)",
-            st["comments_used_24h"].as_i64().unwrap_or(0),
-            caps["comments_per_day"].as_i64().unwrap_or(15),
-            st["comments_left_24h"].as_i64().unwrap_or(0),
-        ));
-        ui.end_row();
-
-        ui.strong("Post cooldown");
-        ui.label(format!(
-            "{}s wait (cap: {}s)",
-            st["post_wait_secs"].as_i64().unwrap_or(0),
-            caps["post_gap_secs"].as_i64().unwrap_or(7200),
-        ));
-        ui.end_row();
-
-        ui.strong("Comment cooldown");
-        ui.label(format!(
-            "{}s wait (cap: {}s)",
-            st["comment_wait_secs"].as_i64().unwrap_or(0),
-            caps["comment_gap_secs"].as_i64().unwrap_or(60),
-        ));
-        ui.end_row();
-
-        ui.strong("429 penalty window");
-        ui.label(format!(
-            "{}s remaining",
-            st["penalty_wait_secs"].as_i64().unwrap_or(0)
-        ));
-        ui.end_row();
-    });
+    let used = st["comments_used_24h"].as_i64().unwrap_or(0);
+    let cap = caps["comments_per_day"].as_i64().unwrap_or(15).max(1);
+    let left = st["comments_left_24h"].as_i64().unwrap_or(0);
+    let post_wait = st["post_wait_secs"].as_i64().unwrap_or(0);
+    let post_gap = caps["post_gap_secs"].as_i64().unwrap_or(7200);
+    let comment_wait = st["comment_wait_secs"].as_i64().unwrap_or(0);
+    let comment_gap = caps["comment_gap_secs"].as_i64().unwrap_or(60);
+    let penalty_wait = st["penalty_wait_secs"].as_i64().unwrap_or(0);
 
     let mix = &v["source_mix"];
     let total = mix["total_drafts"].as_u64().unwrap_or(0);
@@ -150,104 +144,306 @@ fn budget_view(ui: &mut egui::Ui, locale: AppLocale, cache: &mut UiCache, ctx: &
     let original_post = mix["original_post"].as_u64().unwrap_or(0);
     let hn_pct = mix["hn_share_pct"].as_u64().unwrap_or(0);
 
-    ui.add_space(12.0);
-    ui.heading("Draft source mix (novelty diversity)");
-    egui::Grid::new("source_mix_grid").striped(true).show(ui, |ui| {
-        ui.strong("Total drafts");
-        ui.label(format!("{total}"));
-        ui.end_row();
+    let kpis = [
+        HeroKpi {
+            label: "COMMENTS (24H)",
+            value: format!("{used}/{cap}"),
+            sub: format!("{left} remaining today"),
+            accent: palette.accent_a,
+            target_view: None,
+            hint: "Local rolling 24h comment budget",
+        },
+        HeroKpi {
+            label: "POST COOLDOWN",
+            value: if post_wait == 0 {
+                "READY".into()
+            } else {
+                format!("{post_wait}s")
+            },
+            sub: format!("gap {post_gap}s (2h floor)"),
+            accent: if post_wait == 0 {
+                palette.accent_ok
+            } else {
+                palette.accent_warn
+            },
+            target_view: None,
+            hint: "Minimum time between new posts",
+        },
+        HeroKpi {
+            label: "SEND GATE",
+            value: if killed {
+                "KILLED".into()
+            } else if live {
+                "LIVE".into()
+            } else {
+                "DRY-RUN".into()
+            },
+            sub: if killed {
+                "all approvals/sends blocked".into()
+            } else {
+                "human approval required".into()
+            },
+            accent: if killed {
+                Color32::from_rgb(239, 68, 68)
+            } else if live {
+                palette.accent_ok
+            } else {
+                palette.accent_warn
+            },
+            target_view: None,
+            hint: "Current outbound posture",
+        },
+        HeroKpi {
+            label: "HN SHARE",
+            value: format!("{hn_pct}%"),
+            sub: format!("{total} drafts tracked"),
+            accent: if total >= 3 && hn_pct >= 60 {
+                palette.accent_warn
+            } else {
+                palette.accent_b
+            },
+            target_view: None,
+            hint: "Keep below 60% to avoid semantic convergence",
+        },
+    ];
+    let _ = luminous_kpi_grid(ui, palette, &kpis);
 
-        ui.strong("Hacker News (hn:)");
-        ui.label(format!("{hn} ({hn_pct}%)"));
-        ui.end_row();
+    ui.columns(2, |cols| {
+        skin_card(&mut cols[0], palette, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(
+                RichText::new("Rate Caps & Cooldowns")
+                    .size(15.0)
+                    .strong()
+                    .color(palette.text_primary),
+            );
+            ui.add_space(6.0);
+            let frac = (used as f32 / cap as f32).clamp(0.0, 1.0);
+            ui.add(
+                egui::ProgressBar::new(frac)
+                    .text(format!("24h comment budget: {used} / {cap}"))
+                    .fill(palette.accent_a),
+            );
+            ui.add_space(8.0);
+            egui::Grid::new("budget_grid")
+                .striped(true)
+                .spacing([14.0, 6.0])
+                .show(ui, |ui| {
+                    ui.strong("Kill switch");
+                    ui.label(if killed {
+                        "ENGAGED (all sends blocked)"
+                    } else {
+                        "off"
+                    });
+                    ui.end_row();
 
-        ui.strong("Local notes (note:)");
-        ui.label(format!("{notes}"));
-        ui.end_row();
+                    ui.strong("Live sends");
+                    ui.label(if live {
+                        "ENABLED (approved drafts)"
+                    } else {
+                        "dry-run only"
+                    });
+                    ui.end_row();
 
-        ui.strong("Direct feed replies");
-        ui.label(format!("{direct_reply}"));
-        ui.end_row();
+                    ui.strong("Comment cooldown");
+                    ui.label(format!("{comment_wait}s wait (cap: {comment_gap}s)"));
+                    ui.end_row();
 
-        ui.strong("Original posts");
-        ui.label(format!("{original_post}"));
-        ui.end_row();
+                    ui.strong("429 penalty window");
+                    ui.label(format!("{penalty_wait}s remaining"));
+                    ui.end_row();
+                });
+        });
 
-        if demo > 0 {
-            ui.strong("Demo fixtures (demo:)");
-            ui.label(format!("{demo}"));
-            ui.end_row();
-        }
+        skin_card(&mut cols[1], palette, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(
+                RichText::new("Draft Source Mix (Novelty Diversity)")
+                    .size(15.0)
+                    .strong()
+                    .color(palette.text_primary),
+            );
+            ui.add_space(6.0);
+            ui.add(
+                egui::ProgressBar::new((hn_pct as f32 / 100.0).clamp(0.0, 1.0))
+                    .text(format!("Hacker News share: {hn_pct}%"))
+                    .fill(if total >= 3 && hn_pct >= 60 {
+                        palette.accent_warn
+                    } else {
+                        palette.accent_b
+                    }),
+            );
+            ui.add_space(8.0);
+            egui::Grid::new("source_mix_grid")
+                .striped(true)
+                .spacing([14.0, 6.0])
+                .show(ui, |ui| {
+                    ui.strong("Total drafts");
+                    ui.label(format!("{total}"));
+                    ui.end_row();
+
+                    ui.strong("Hacker News (hn:)");
+                    ui.label(format!("{hn} ({hn_pct}%)"));
+                    ui.end_row();
+
+                    ui.strong("Local notes (note:)");
+                    ui.label(format!("{notes}"));
+                    ui.end_row();
+
+                    ui.strong("Direct feed replies");
+                    ui.label(format!("{direct_reply}"));
+                    ui.end_row();
+
+                    ui.strong("Original posts");
+                    ui.label(format!("{original_post}"));
+                    ui.end_row();
+
+                    if demo > 0 {
+                        ui.strong("Demo fixtures (demo:)");
+                        ui.label(format!("{demo}"));
+                        ui.end_row();
+                    }
+                });
+            if total >= 3 && hn_pct >= 60 {
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(
+                        "Notice: HN share is >= 60%. Mix in local notes or direct feed questions to avoid convergence.",
+                    )
+                    .size(12.0)
+                    .color(palette.accent_warn),
+                );
+            }
+        });
     });
-    if total >= 3 && hn_pct >= 60 {
-        ui.label("Notice: HN share is >= 60%. Mix in local notes or direct feed questions to avoid convergence.");
-    }
 }
 
-fn inspire_view(ui: &mut egui::Ui, locale: AppLocale, cache: &mut UiCache, ctx: &Ctx) {
-    ui.heading(Page::Inspirations.label(locale));
-    ui.horizontal_wrapped(|ui| {
-        let default_src = if ctx.demo { "demo" } else { "hn" };
-        if ui.button(format!("Fetch ({default_src})")).clicked() {
-            let v = refresh_inspire(ctx, default_src);
-            cache.status_line = bus_status(&v);
-            cache.last_inspire = Some(v);
-        }
-        if !ctx.demo && ui.button("Load local notes (inspiration/)").clicked() {
-            let v = refresh_inspire(ctx, "notes");
-            cache.status_line = bus_status(&v);
-            cache.last_inspire = Some(v);
-        }
-        if ui.button("Load demo fixtures").clicked() {
-            let v = refresh_inspire(ctx, "demo");
-            cache.status_line = bus_status(&v);
-            cache.last_inspire = Some(v);
-        }
+fn inspire_view(
+    ui: &mut egui::Ui,
+    locale: AppLocale,
+    palette: &SkinPalette,
+    cache: &mut UiCache,
+    ctx: &Ctx,
+) {
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(Page::Inspirations.label(locale))
+                .size(22.0)
+                .strong()
+                .color(palette.text_primary),
+        );
+        ui.add_space(6.0);
+        pill_badge(ui, "NOVELTY INPUTS", palette.accent_b, palette);
+    });
+    ui.label(
+        RichText::new(
+            "Read-only inspiration pool (HN front page + Sandra's local notes). Never auto-posted.",
+        )
+        .size(12.5)
+        .color(palette.text_secondary),
+    );
+    ui.add_space(8.0);
+
+    skin_card(ui, palette, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.horizontal_wrapped(|ui| {
+            let default_src = if ctx.demo { "demo" } else { "hn" };
+            if ui.button(format!("Fetch ({default_src})")).clicked() {
+                let v = refresh_inspire(ctx, default_src);
+                cache.status_line = bus_status(&v);
+                cache.last_inspire = Some(v);
+            }
+            if !ctx.demo && ui.button("Load local notes (inspiration/)").clicked() {
+                let v = refresh_inspire(ctx, "notes");
+                cache.status_line = bus_status(&v);
+                cache.last_inspire = Some(v);
+            }
+            if ui.button("Load demo fixtures").clicked() {
+                let v = refresh_inspire(ctx, "demo");
+                cache.status_line = bus_status(&v);
+                cache.last_inspire = Some(v);
+            }
+        });
     });
 
+    ui.add_space(8.0);
+
     let Some(v) = &cache.last_inspire else {
-        ui.label("Fetch HN front page, local notes, or demo inspirations.");
+        skin_card(ui, palette, |ui| {
+            ui.label("Fetch HN front page, local notes, or demo inspirations.");
+        });
         return;
     };
     if v["ok"].as_bool() != Some(true) {
-        ui.label(format!(
-            "Error: {}",
-            v["error"].as_str().unwrap_or("unknown")
-        ));
+        skin_card(ui, palette, |ui| {
+            ui.label(
+                RichText::new(format!(
+                    "Error: {}",
+                    v["error"].as_str().unwrap_or("unknown")
+                ))
+                .color(Color32::from_rgb(239, 68, 68)),
+            );
+        });
         return;
     }
     let Some(items) = v["items"].as_array() else {
         return;
     };
-    ui.label(format!(
-        "Source: {} ({} items)",
-        v["source"].as_str().unwrap_or("-"),
-        items.len()
-    ));
-    ui.separator();
+
     egui::ScrollArea::vertical()
         .id_salt("inspire_list_scroll")
         .show(ui, |ui| {
             for item in items {
+                let id = item["id"].as_str().unwrap_or("-");
+                let source = item["source"].as_str().unwrap_or("demo");
                 let title = item["title"].as_str().unwrap_or("-");
                 let domain = item["domain"].as_str().unwrap_or("");
                 let points = item["points"].as_i64().unwrap_or(0);
                 let comments = item["comments"].as_i64().unwrap_or(0);
                 let note = item["note"].as_str().unwrap_or("");
-                ui.strong(title);
-                ui.horizontal_wrapped(|ui| {
-                    ui.monospace(item["id"].as_str().unwrap_or("-"));
-                    if !domain.is_empty() {
-                        ui.label(format!("({domain})"));
-                    }
-                    if points > 0 || comments > 0 {
-                        ui.label(format!("{points} pts, {comments} comments"));
+                let src_color = match source {
+                    "hacker_news" => palette.accent_warn,
+                    "notes" => palette.accent_ok,
+                    _ => palette.accent_b,
+                };
+                skin_card(ui, palette, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.horizontal_wrapped(|ui| {
+                        pill_badge(ui, source, src_color, palette);
+                        if !domain.is_empty() {
+                            pill_badge(ui, domain, palette.accent_a, palette);
+                        }
+                        ui.label(
+                            RichText::new(id)
+                                .monospace()
+                                .size(11.5)
+                                .color(palette.text_secondary),
+                        );
+                        if points > 0 || comments > 0 {
+                            ui.label(
+                                RichText::new(format!("{points} pts  |  {comments} comments"))
+                                    .size(11.5)
+                                    .color(palette.text_secondary),
+                            );
+                        }
+                    });
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(title)
+                            .size(14.5)
+                            .strong()
+                            .color(palette.text_primary),
+                    );
+                    if !note.is_empty() {
+                        ui.add_space(2.0);
+                        ui.label(
+                            RichText::new(moltcraft_core::triage::truncate_chars(note, 260))
+                                .size(12.5)
+                                .color(palette.text_secondary),
+                        );
                     }
                 });
-                if !note.is_empty() {
-                    ui.label(moltcraft_core::triage::truncate_chars(note, 200));
-                }
-                ui.separator();
+                ui.add_space(6.0);
             }
         });
 }

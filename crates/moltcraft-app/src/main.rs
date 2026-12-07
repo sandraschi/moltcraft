@@ -19,15 +19,17 @@ mod views;
 use chat::ChatDock;
 use craft_ai_ui::LlmSettingsPanel;
 use craft_biz_ui::shell::{handle_zoom, UiSettings};
-use craft_biz_ui::skins::SkinState;
+use craft_biz_ui::skins::{paint_backdrop, status_led, SkinId, SkinState};
 use craft_biz_ui::theme;
-use eframe::egui::{self, Key};
+use eframe::egui::{self, Color32, Key, RichText};
 use moltcraft_core::{default_data_dir, dispatch, Command, Ctx, MoltError};
 use serde::{Deserialize, Serialize};
 use shell::{
-    apply_skin, menu_bar, sidebar, AppLocale, MenuActions, Page, ThemeChoice,
+    apply_skin, menu_bar, pill_badge, sidebar, AppLocale, MenuActions, Page, SidebarSummary,
+    ThemeChoice,
 };
 use std::path::PathBuf;
+use std::time::Duration;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -53,6 +55,29 @@ impl Default for MoltPersist {
 
 fn ui_settings_path() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("moltcraft").join("ui.json"))
+}
+
+fn skin_config_path() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("moltcraft").join("skin.json"))
+}
+
+fn first_use_skin_state(app: &str) -> SkinState {
+    let mut skin = SkinState {
+        app: app.to_string(),
+        ..SkinState::default()
+    };
+    skin.select(SkinId::ClubMidnight);
+    skin
+}
+
+fn load_initial_skin() -> SkinState {
+    let has_saved = skin_config_path().map(|p| p.exists()).unwrap_or(false);
+    if !has_saved {
+        // First use: boot into the Inugami domain skin (Club Midnight + SparkleClub + DropShadow),
+        // never unskinned or raw egui grey.
+        return first_use_skin_state("moltcraft");
+    }
+    SkinState::load("moltcraft")
 }
 
 fn read_persist() -> MoltPersist {
@@ -109,7 +134,7 @@ impl MoltCraftApp {
         };
         let ctx = Ctx::open(data, demo)?;
         let locale = AppLocale::from_shell_lang(&persist.shell.lang);
-        let mut skin = SkinState::load("moltcraft");
+        let mut skin = load_initial_skin();
         let mut page = Page::Feed;
         let mut settings_tab = 0usize;
         let mut theme_override: Option<ThemeChoice> = None;
@@ -140,14 +165,8 @@ impl MoltCraftApp {
 
         if let Some(t) = theme_override {
             shell::apply_theme_choice(&mut skin, t);
-            persist.shell.dark = !skin.skin.is_light();
-        } else if persist.shell.dark {
-            if skin.skin.is_light() {
-                shell::apply_theme_choice(&mut skin, ThemeChoice::Dark);
-            }
-        } else if !skin.skin.is_light() {
-            shell::apply_theme_choice(&mut skin, ThemeChoice::Light);
         }
+        persist.shell.dark = !skin.skin.is_light();
 
         let mut cache = views::UiCache::default();
         let mut feed_ui = feed_ui::FeedUiState::default();
@@ -197,6 +216,34 @@ impl MoltCraftApp {
             cache.status_line = "Demo dataset loaded (12 feed items, 2 drafts).".into();
             queue_ui.selected_id = 1;
             queue_ui.composer_open = false;
+        } else {
+            // First-paint population so the workbench never opens to an empty screen.
+            cache.last_budget = Some(views::refresh_budget(&ctx));
+            cache.last_queue = Some(views::refresh_queue(&ctx));
+            if demo {
+                let feed_val = views::refresh_feed(&ctx);
+                if let Some(pid) = feed_val["items"]
+                    .as_array()
+                    .and_then(|arr| arr.iter().find(|it| it["category"].as_str() == Some("ok")))
+                    .and_then(|it| it["id"].as_str())
+                {
+                    feed_ui.selected_post_id = Some(pid.to_string());
+                }
+                let n = feed_val["total"].as_u64().unwrap_or(0);
+                cache.last_feed = Some(feed_val);
+                cache.last_inspire = Some(views::refresh_inspire(&ctx, "demo"));
+                cache.status_line = format!("Demo mode ready ({n} triaged posts).");
+            } else {
+                let stored = dispatch(&ctx, Command::Posts { limit: 25 });
+                if stored["items"]
+                    .as_array()
+                    .map(|a| !a.is_empty())
+                    .unwrap_or(false)
+                {
+                    cache.last_feed = Some(stored);
+                }
+                cache.status_line = "Live mode ready (press F5 to fetch Moltbook feed).".into();
+            }
         }
 
         Ok(Self {
@@ -340,14 +387,18 @@ impl MoltCraftApp {
         self.poll_hotkeys(&egui_ctx);
         apply_skin(&egui_ctx, &self.skin);
 
+        let killed = self.ctx.killed();
         let mut actions = MenuActions::default();
         egui::Panel::top("moltcraft_menubar").show(ui, |ui| {
-            menu_bar(ui, &mut actions);
+            menu_bar(ui, &mut actions, &mut self.skin, self.ctx.demo, killed);
         });
         if actions.quit {
             egui_ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         self.apply_menu(actions);
+        // Re-apply in case the menu bar skin cycler or toggle switched skins this frame.
+        apply_skin(&egui_ctx, &self.skin);
+        let palette = self.skin.palette();
 
         if self.chat_goto_settings {
             self.chat_goto_settings = false;
@@ -359,45 +410,128 @@ impl MoltCraftApp {
         let show_left = self.persist.shell.layout.nav;
         let show_right = self.persist.shell.layout.detail;
         let show_status = self.persist.shell.layout.status;
-        let dark = !self.skin.palette().is_light;
+        let dark = !palette.is_light;
 
         if show_status {
             egui::Panel::bottom("moltcraft_status")
                 .resizable(false)
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(&self.cache.status_line);
-                        ui.separator();
-                        ui.label(format!("Zoom: {:.0}%", egui_ctx.zoom_factor() * 100.0));
+                        let led_col = if killed {
+                            Color32::from_rgb(239, 68, 68)
+                        } else if self.ctx.demo {
+                            palette.accent_warn
+                        } else {
+                            palette.accent_ok
+                        };
+                        status_led(ui, led_col);
+                        ui.label(
+                            RichText::new(&self.cache.status_line)
+                                .size(12.0)
+                                .color(palette.text_primary),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "Zoom: {:.0}%",
+                                    egui_ctx.zoom_factor() * 100.0
+                                ))
+                                .size(11.5)
+                                .monospace()
+                                .color(palette.text_secondary),
+                            );
+                            ui.separator();
+                            pill_badge(
+                                ui,
+                                self.skin.skin.short_label(),
+                                palette.accent_a,
+                                &palette,
+                            );
+                        });
                     });
                 });
         }
 
+        let ok_posts = self
+            .cache
+            .last_feed
+            .as_ref()
+            .and_then(|v| v["items"].as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter(|it| it["category"].as_str() == Some("ok"))
+                    .count()
+            })
+            .unwrap_or(0);
+        let pending_drafts = self
+            .cache
+            .last_queue
+            .as_ref()
+            .and_then(|v| v["items"].as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter(|d| d["status"].as_str() == Some("pending"))
+                    .count()
+            })
+            .unwrap_or(0);
+        let inspirations = self
+            .cache
+            .last_inspire
+            .as_ref()
+            .and_then(|v| v["items"].as_array())
+            .map(|a| a.len())
+            .unwrap_or(0);
+
+        let mut sidebar_actions = MenuActions::default();
         if show_left {
             egui::Panel::left("moltcraft_sidebar")
                 .resizable(true)
-                .default_size(220.0)
+                .default_size(230.0)
                 .show(ui, |ui| {
-                    sidebar(ui, &mut self.page, self.locale, self.ctx.demo, &persona);
+                    let summary = SidebarSummary {
+                        persona: &persona,
+                        demo: self.ctx.demo,
+                        killed,
+                        ok_posts,
+                        pending_drafts,
+                        inspirations,
+                    };
+                    sidebar(
+                        ui,
+                        &mut self.page,
+                        self.locale,
+                        &palette,
+                        &summary,
+                        &mut sidebar_actions,
+                    );
                 });
         }
+        self.apply_menu(sidebar_actions);
 
         if show_right {
             egui::Panel::right("moltcraft_chat")
                 .resizable(true)
                 .default_size(360.0)
                 .show(ui, |ui| {
-                    self.chat.ui(
-                        ui,
-                        &self.ctx,
-                        &persona,
-                        dark,
-                        &mut self.chat_goto_settings,
-                    );
+                    self.chat
+                        .ui(ui, &self.ctx, &persona, dark, &mut self.chat_goto_settings);
                 });
         }
 
         egui::CentralPanel::default().show(ui, |ui| {
+            let t = egui_ctx.input(|i| i.time) as f32;
+            paint_backdrop(
+                ui,
+                &palette,
+                self.skin.backdrop,
+                if self.skin.animate_backdrop { t } else { 0.0 },
+                0.35,
+                self.skin.backdrop_intensity,
+            );
+            if self.skin.animate_backdrop && self.skin.backdrop.animated() {
+                egui_ctx.request_repaint_after(Duration::from_millis(33));
+            }
+
             if self.page == Page::Budget && self.cache.last_budget.is_none() {
                 self.cache.last_budget = Some(views::refresh_budget(&self.ctx));
             }
@@ -426,11 +560,15 @@ impl MoltCraftApp {
                     ui,
                     self.page,
                     self.locale,
+                    &palette,
                     &mut self.cache,
                     &self.ctx,
                     &mut self.feed_ui,
                     &mut self.queue_ui,
                 );
+                if let Some(target) = self.feed_ui.navigate_page.take() {
+                    self.page = target;
+                }
                 if let Some(post) = self.feed_ui.send_to_chat_post.take() {
                     self.chat.attach_post(&post);
                     self.persist.shell.layout.detail = true;
@@ -511,8 +649,31 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(move |cc| {
             theme::install_fonts(&cc.egui_ctx);
+            apply_skin(&cc.egui_ctx, &app.skin);
             cc.egui_ctx.set_zoom_factor(persist_zoom.clamp(0.5, 3.0));
             Ok(Box::new(app))
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use craft_biz_ui::skins::{BackdropStyle, CardDecorStyle};
+
+    #[test]
+    fn first_use_boots_skinned_in_inugami_club_midnight() {
+        let skin = first_use_skin_state("");
+        assert_eq!(skin.skin, SkinId::ClubMidnight);
+        assert_eq!(skin.decor, CardDecorStyle::DropShadow);
+        assert_eq!(skin.backdrop, BackdropStyle::SparkleClub);
+        assert!(!skin.palette().is_light);
+    }
+
+    #[test]
+    fn page_from_index_matches_kpi_targets() {
+        assert_eq!(Page::from_index(1), Some(Page::Budget));
+        assert_eq!(Page::from_index(2), Some(Page::Queue));
+        assert_eq!(Page::from_index(99), None);
+    }
 }
