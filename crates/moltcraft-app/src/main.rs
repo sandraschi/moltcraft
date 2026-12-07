@@ -9,7 +9,10 @@
 )]
 
 mod chat;
+mod feed_ui;
 mod help_ui;
+mod queue_ui;
+mod settings_ui;
 mod shell;
 mod views;
 
@@ -88,8 +91,9 @@ struct MoltCraftApp {
     shortcuts_open: bool,
     palette_open: bool,
     chat_goto_settings: bool,
-    queue_ui: views::QueueUiState,
-    moltbook_ui: views::MoltbookUiState,
+    feed_ui: feed_ui::FeedUiState,
+    queue_ui: queue_ui::QueueUiState,
+    moltbook_ui: settings_ui::MoltbookUiState,
     save_demo_flag: bool,
 }
 
@@ -125,25 +129,31 @@ impl MoltCraftApp {
             shortcuts_open: false,
             palette_open: false,
             chat_goto_settings: false,
-            queue_ui: views::QueueUiState::default(),
-            moltbook_ui: views::MoltbookUiState::default(),
+            feed_ui: feed_ui::FeedUiState::default(),
+            queue_ui: queue_ui::QueueUiState::default(),
+            moltbook_ui: settings_ui::MoltbookUiState::default(),
             save_demo_flag: false,
         })
     }
 
     fn persona_name(&self) -> String {
-        let v = dispatch(&self.ctx, Command::Status);
-        v["persona"].as_str().unwrap_or("Inugami").to_string()
+        self.ctx.persona.name.clone()
     }
 
     fn apply_menu(&mut self, actions: MenuActions) {
         if actions.refresh_feed {
-            self.cache.last_feed = Some(views::refresh_feed(&self.ctx));
-            self.cache.status_line = "Refreshed demo feed.".into();
+            let v = views::refresh_feed(&self.ctx);
+            self.cache.status_line = format!(
+                "Refreshed {} feed ({} items).",
+                if self.ctx.demo { "demo" } else { "live" },
+                v["total"].as_u64().unwrap_or(0)
+            );
+            self.cache.last_feed = Some(v);
         }
         if actions.demo_inspire {
-            self.cache.last_inspire = Some(views::refresh_inspire(&self.ctx));
-            self.cache.status_line = "Loaded demo inspirations.".into();
+            let src = if self.ctx.demo { "demo" } else { "hn" };
+            self.cache.last_inspire = Some(views::refresh_inspire(&self.ctx, src));
+            self.cache.status_line = format!("Loaded {src} inspirations.");
         }
         if actions.show_budget {
             self.page = Page::Budget;
@@ -212,8 +222,13 @@ impl MoltCraftApp {
     fn poll_hotkeys(&mut self, egui_ctx: &egui::Context) {
         egui_ctx.input(|i| {
             if i.key_pressed(Key::F5) {
-                self.cache.last_feed = Some(views::refresh_feed(&self.ctx));
-                self.cache.status_line = "Refreshed demo feed (F5).".into();
+                let v = views::refresh_feed(&self.ctx);
+                self.cache.status_line = format!(
+                    "Refreshed {} feed (F5, {} items).",
+                    if self.ctx.demo { "demo" } else { "live" },
+                    v["total"].as_u64().unwrap_or(0)
+                );
+                self.cache.last_feed = Some(v);
             }
             if i.modifiers.command && i.key_pressed(Key::K) {
                 self.palette_open = true;
@@ -248,7 +263,7 @@ impl MoltCraftApp {
         if self.chat_goto_settings {
             self.chat_goto_settings = false;
             self.page = Page::Settings;
-            self.settings_tab = 2;
+            self.settings_tab = 3;
         }
 
         let persona = self.persona_name();
@@ -301,10 +316,10 @@ impl MoltCraftApp {
                 self.cache.last_queue = Some(views::refresh_queue(&self.ctx));
             }
             if self.page == Page::Settings {
-                let mut settings = views::SettingsDraw {
+                let mut settings = settings_ui::SettingsDraw {
                     locale: self.locale,
                     cache: &mut self.cache,
-                    ctx: &self.ctx,
+                    ctx: &mut self.ctx,
                     skin: &mut self.skin,
                     llm: &mut self.llm,
                     tab: &mut self.settings_tab,
@@ -312,7 +327,7 @@ impl MoltCraftApp {
                     demo_on_next_launch: &mut self.persist.demo,
                     on_save_demo_flag: &mut self.save_demo_flag,
                 };
-                views::settings_page(ui, &mut settings);
+                settings_ui::settings_page(ui, &mut settings);
                 if self.save_demo_flag {
                     save_persist(&self.persist);
                     self.save_demo_flag = false;
@@ -324,8 +339,13 @@ impl MoltCraftApp {
                     self.locale,
                     &mut self.cache,
                     &self.ctx,
+                    &mut self.feed_ui,
                     &mut self.queue_ui,
                 );
+                if let Some(post) = self.feed_ui.send_to_chat_post.take() {
+                    self.chat.attach_post(&post);
+                    self.persist.shell.layout.detail = true;
+                }
             }
         });
 

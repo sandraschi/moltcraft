@@ -177,11 +177,11 @@ pub fn menu_bar(ui: &mut egui::Ui, actions: &mut MenuActions) {
             }
         });
         ui.menu_button("Commands", |ui| {
-            if ui.button("Refresh demo feed").clicked() {
+            if ui.button("Refresh feed").clicked() {
                 actions.refresh_feed = true;
                 ui.close();
             }
-            if ui.button("Load demo inspirations").clicked() {
+            if ui.button("Load inspirations").clicked() {
                 actions.demo_inspire = true;
                 ui.close();
             }
