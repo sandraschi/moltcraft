@@ -7,7 +7,7 @@
 //!   as [`SendOutcome::NeedsVerification`].
 
 use crate::error::{MoltError, Result};
-use crate::model::{Comment, Post};
+use crate::model::{Comment, Post, Submolt};
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -209,6 +209,14 @@ impl<T: Transport> MoltbookClient<T> {
         Ok(parse_send(&v))
     }
 
+    /// Fetch available submolts (`GET /submolts?limit=...`). Public read.
+    pub fn submolts(&self, limit: u32) -> Result<Vec<Submolt>> {
+        let limit = limit.clamp(1, 200);
+        let path = format!("/submolts?limit={limit}");
+        let v = self.call("GET", &path, None, false)?;
+        Ok(parse_submolts(&v))
+    }
+
     /// Fetch comments on a post (`GET /posts/{id}/comments?sort=new&limit=35`).
     pub fn post_comments(&self, post_id: &str, sort: &str, limit: u32) -> Result<Vec<Comment>> {
         check_id(post_id)?;
@@ -300,6 +308,43 @@ pub fn parse_feed(v: &Value) -> Vec<Post> {
                 upvotes: n(p, "upvotes"),
                 comment_count: n(p, "comment_count"),
                 created_at: s(p, "created_at"),
+            })
+        })
+        .collect()
+}
+
+/// Parse `GET /submolts` (`{submolts:[...]}`).
+pub fn parse_submolts(v: &Value) -> Vec<Submolt> {
+    let arr = v
+        .get("submolts")
+        .or_else(|| v.get("data"))
+        .and_then(Value::as_array)
+        .or_else(|| v.as_array());
+    let Some(arr) = arr else {
+        return vec![];
+    };
+    arr.iter()
+        .filter_map(|m| {
+            let name = s(m, "name");
+            if name.is_empty() {
+                return None;
+            }
+            let display_name = {
+                let d = s(m, "display_name");
+                if d.is_empty() {
+                    name.clone()
+                } else {
+                    d
+                }
+            };
+            Some(Submolt {
+                name,
+                display_name,
+                description: s(m, "description"),
+                subscriber_count: n(m, "subscriber_count"),
+                post_count: n(m, "post_count"),
+                is_nsfw: m.get("is_nsfw").and_then(Value::as_bool).unwrap_or(false),
+                created_at: s(m, "created_at"),
             })
         })
         .collect()

@@ -191,3 +191,17 @@ pub struct ReplyItem {
     #[serde(default)]
     pub seen: bool,
 }
+
+/// A Moltbook community ("submolt"). UNTRUSTED text.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Submolt {
+    pub name: String,
+    pub display_name: String,
+    pub description: String,
+    pub subscriber_count: i64,
+    pub post_count: i64,
+    #[serde(default)]
+    pub is_nsfw: bool,
+    #[serde(default)]
+    pub created_at: String,
+}

@@ -15,6 +15,7 @@ mod help_ui;
 mod queue_ui;
 mod settings_ui;
 mod shell;
+mod submolt_ui;
 mod views;
 
 use chat::ChatDock;

@@ -488,3 +488,16 @@ fn post_comments_fetches_and_triages_thread() {
     assert_eq!(v["items"][0]["author"], "loopwright");
     assert_eq!(v["items"][0]["category"], "ok");
 }
+
+#[test]
+fn submolts_lists_and_flags_crypto_communities() {
+    let c = demo();
+    let v = dispatch(&c, Command::Submolts { limit: 50 });
+    assert!(ok(&v), "{v}");
+    let items = v["items"].as_array().unwrap();
+    assert!(items.len() >= 5);
+    let finance = items.iter().find(|m| m["name"] == "agentfinance").unwrap();
+    assert_eq!(finance["flagged"], true);
+    let rust = items.iter().find(|m| m["name"] == "rustagents").unwrap();
+    assert_eq!(rust["flagged"], false);
+}

@@ -36,16 +36,16 @@ pub fn run_bus(ctx: &Ctx, cmd: Command, cache: &mut UiCache) {
 }
 
 pub fn refresh_feed(ctx: &Ctx) -> Value {
-    refresh_feed_with(ctx, "hot", 25)
+    refresh_feed_with(ctx, "hot", 25, None)
 }
 
-pub fn refresh_feed_with(ctx: &Ctx, sort: &str, limit: u32) -> Value {
+pub fn refresh_feed_with(ctx: &Ctx, sort: &str, limit: u32, submolt: Option<&str>) -> Value {
     dispatch(
         ctx,
         Command::Feed {
             sort: sort.into(),
             limit,
-            submolt: None,
+            submolt: submolt.map(String::from),
         },
     )
 }

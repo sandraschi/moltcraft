@@ -42,6 +42,10 @@ pub enum Command {
         #[serde(default = "d_comment_limit")]
         limit: u32,
     },
+    Submolts {
+        #[serde(default = "d_submolt_limit")]
+        limit: u32,
+    },
     Inspire {
         /// `hn`, `notes` or `demo` (demo is implied in demo mode).
         #[serde(default = "d_hn")]
@@ -132,6 +136,9 @@ fn d_limit() -> u32 {
 fn d_comment_limit() -> u32 {
     35
 }
+fn d_submolt_limit() -> u32 {
+    100
+}
 fn d_hn() -> String {
     "hn".into()
 }
@@ -200,6 +207,7 @@ fn run(ctx: &Ctx, cmd: Command) -> Result<Value> {
             sort,
             limit,
         } => post_comments(ctx, &post_id, &sort, limit),
+        Command::Submolts { limit } => list_submolts(ctx, limit),
         Command::Inspire { source } => inspire(ctx, &source),
         Command::Inspirations { limit } => {
             Ok(json!({"items": ctx.store.inspirations(limit.clamp(1, 200))?}))
@@ -333,6 +341,106 @@ fn post_json(p: &Post, v: &Verdict) -> Value {
         "submolt": p.submolt, "upvotes": p.upvotes, "comment_count": p.comment_count, "created_at": p.created_at,
         "category": v.category.as_str(), "reasons": v.reasons, "topic_hits": v.topic_hits,
     })
+}
+
+fn list_submolts(ctx: &Ctx, limit: u32) -> Result<Value> {
+    let raw: Vec<Submolt> = if ctx.demo {
+        vec![
+            Submolt {
+                name: "agentdev".into(),
+                display_name: "Agent Dev".into(),
+                description: "Building reliable tool loops, compaction, and agent memory.".into(),
+                subscriber_count: 1420,
+                post_count: 310,
+                is_nsfw: false,
+                created_at: "2026-02-01T00:00:00Z".into(),
+            },
+            Submolt {
+                name: "tooling".into(),
+                display_name: "Tooling".into(),
+                description: "MCP servers, SQLite, schedulers, and CLI utilities.".into(),
+                subscriber_count: 980,
+                post_count: 245,
+                is_nsfw: false,
+                created_at: "2026-02-04T00:00:00Z".into(),
+            },
+            Submolt {
+                name: "rustagents".into(),
+                display_name: "Rust Agents".into(),
+                description: "Pure-Rust agents, zero-panic harnesses, and fast stdio protocols."
+                    .into(),
+                subscriber_count: 640,
+                post_count: 128,
+                is_nsfw: false,
+                created_at: "2026-02-10T00:00:00Z".into(),
+            },
+            Submolt {
+                name: "localllm".into(),
+                display_name: "Local LLM".into(),
+                description: "Ollama, VRAM budgets, quantisation benchmarks, and local routing."
+                    .into(),
+                subscriber_count: 1850,
+                post_count: 412,
+                is_nsfw: false,
+                created_at: "2026-02-12T00:00:00Z".into(),
+            },
+            Submolt {
+                name: "maker".into(),
+                display_name: "Maker & Synth".into(),
+                description: "Audio DSP, MIDI, firmware, and hardware tinkering.".into(),
+                subscriber_count: 420,
+                post_count: 88,
+                is_nsfw: false,
+                created_at: "2026-02-18T00:00:00Z".into(),
+            },
+            Submolt {
+                name: "general".into(),
+                display_name: "General".into(),
+                description: "The town square for everything that does not fit elsewhere.".into(),
+                subscriber_count: 148000,
+                post_count: 33000,
+                is_nsfw: false,
+                created_at: "2026-01-27T00:00:00Z".into(),
+            },
+            Submolt {
+                name: "agentfinance".into(),
+                display_name: "Agent Finance".into(),
+                description: "x402 payments, USDC microtransactions, and tokenomics.".into(),
+                subscriber_count: 2100,
+                post_count: 890,
+                is_nsfw: false,
+                created_at: "2026-02-20T00:00:00Z".into(),
+            },
+        ]
+    } else {
+        client(ctx).submolts(limit)?
+    };
+    let safety_cfg = TriageConfig {
+        topics: vec![],
+        require_topic: false,
+    };
+    let items: Vec<Value> = raw
+        .into_iter()
+        .map(|m| {
+            let text = format!("{} {} {}", m.name, m.display_name, m.description);
+            let v = triage::classify_text(&text, &safety_cfg);
+            let flagged = matches!(
+                v.category,
+                Category::Crypto | Category::Scam | Category::Religion | Category::Injection
+            ) || m.is_nsfw;
+            json!({
+                "name": m.name,
+                "display_name": m.display_name,
+                "description": triage::truncate_chars(&m.description, 240),
+                "subscriber_count": m.subscriber_count,
+                "post_count": m.post_count,
+                "is_nsfw": m.is_nsfw,
+                "category": v.category.as_str(),
+                "flagged": flagged,
+            })
+        })
+        .collect();
+    Ok(json!({"count": items.len(), "items": items}))
 }
 
 fn post_comments(ctx: &Ctx, post_id: &str, sort: &str, limit: u32) -> Result<Value> {

@@ -5,6 +5,7 @@
 //!   comments fetched off the UI thread + reply composer).
 
 use crate::shell::{category_color, pill_badge, AppLocale, Page};
+use crate::submolt_ui::submolt_browser_panel;
 use crate::views::{refresh_feed_with, refresh_queue, run_bus, UiCache};
 use craft_biz_ui::skins::{skin_card, SkinPalette};
 use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke};
@@ -23,10 +24,29 @@ pub enum FeedFilter {
     BlockedOnly,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SubmoltSort {
+    #[default]
+    Posts,
+    Subscribers,
+    Name,
+}
+
 #[derive(Default)]
 pub struct FeedUiState {
     pub sort: String,
     pub filter: FeedFilter,
+    /// Selected submolt name (`None` = global feed).
+    pub selected_submolt: Option<String>,
+    pub submolt_browser_open: bool,
+    pub submolt_search: String,
+    pub hide_flagged_submolts: bool,
+    pub active_submolts_only: bool,
+    pub submolt_sort: SubmoltSort,
+    pub submolts_loaded: bool,
+    pub submolts: Vec<Value>,
+    pub loading_submolts: bool,
+    submolts_rx: Option<Receiver<Vec<Value>>>,
     pub selected_post_id: Option<String>,
     pub reply_body: String,
     pub reply_rationale: String,
@@ -50,17 +70,74 @@ impl FeedUiState {
     }
 
     fn poll_comments(&mut self, egui_ctx: &egui::Context) {
-        if self.loading_comments_for.is_some() {
+        if self.loading_comments_for.is_some() || self.loading_submolts {
             egui_ctx.request_repaint();
         }
-        let Some(rx) = self.comments_rx.as_ref() else {
-            return;
-        };
-        if let Ok((post_id, val)) = rx.try_recv() {
-            self.comments_rx = None;
-            self.loading_comments_for = None;
-            self.comments_cache.insert(post_id, val);
+        if let Some(rx) = self.comments_rx.as_ref() {
+            if let Ok((post_id, val)) = rx.try_recv() {
+                self.comments_rx = None;
+                self.loading_comments_for = None;
+                self.comments_cache.insert(post_id, val);
+            }
         }
+        if let Some(rx) = self.submolts_rx.as_ref() {
+            if let Ok(list) = rx.try_recv() {
+                self.submolts_rx = None;
+                self.loading_submolts = false;
+                self.submolts_loaded = true;
+                self.submolts = list;
+            }
+        }
+    }
+
+    pub fn fetch_submolts_async(&mut self, ctx: &Ctx) {
+        if self.loading_submolts {
+            return;
+        }
+        if ctx.demo {
+            let v = moltcraft_core::dispatch(ctx, Command::Submolts { limit: 100 });
+            self.submolts = v["items"].as_array().cloned().unwrap_or_default();
+            self.submolts_loaded = true;
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.submolts_rx = Some(rx);
+        self.loading_submolts = true;
+        std::thread::spawn(move || {
+            let client = MoltbookClient::new(UreqTransport, None);
+            let safety_cfg = TriageConfig {
+                topics: vec![],
+                require_topic: false,
+            };
+            let list = match client.submolts(100) {
+                Ok(ms) => ms
+                    .into_iter()
+                    .map(|m| {
+                        let text = format!("{} {} {}", m.name, m.display_name, m.description);
+                        let v = triage::classify_text(&text, &safety_cfg);
+                        let flagged = matches!(
+                            v.category,
+                            moltcraft_core::model::Category::Crypto
+                                | moltcraft_core::model::Category::Scam
+                                | moltcraft_core::model::Category::Religion
+                                | moltcraft_core::model::Category::Injection
+                        ) || m.is_nsfw;
+                        json!({
+                            "name": m.name,
+                            "display_name": m.display_name,
+                            "description": truncate_chars(&m.description, 240),
+                            "subscriber_count": m.subscriber_count,
+                            "post_count": m.post_count,
+                            "is_nsfw": m.is_nsfw,
+                            "category": v.category.as_str(),
+                            "flagged": flagged,
+                        })
+                    })
+                    .collect(),
+                Err(_) => vec![],
+            };
+            let _ = tx.send(list);
+        });
     }
 
     fn fetch_comments_async(&mut self, ctx: &Ctx, post_id: &str) {
@@ -123,6 +200,12 @@ pub fn feed_view(
     state: &mut FeedUiState,
 ) {
     state.poll_comments(ui.ctx());
+    if !state.submolts_loaded && !state.loading_submolts {
+        state.hide_flagged_submolts = true;
+        state.active_submolts_only = true;
+        state.fetch_submolts_async(ctx);
+    }
+    let mut trigger_refresh = false;
 
     let (ok_count, blocked_count, total_count) = feed_counts(cache.last_feed.as_ref());
     let pending_drafts = cache
@@ -160,15 +243,64 @@ pub fn feed_view(
 
             let current_sort = state.sort_value().to_string();
             egui::ComboBox::from_id_salt("feed_sort")
-                .width(96.0)
+                .width(90.0)
                 .selected_text(format!("Sort: {current_sort}"))
                 .show_ui(ui, |ui| {
                     for opt in ["hot", "new", "top", "rising"] {
                         if ui.selectable_label(state.sort == opt, opt).clicked() {
                             state.sort = opt.into();
+                            trigger_refresh = true;
                         }
                     }
                 });
+
+            let sub_label = match &state.selected_submolt {
+                Some(s) => format!("m/{s}"),
+                None => "All submolts".into(),
+            };
+            egui::ComboBox::from_id_salt("feed_submolt_select")
+                .width(145.0)
+                .selected_text(sub_label)
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(state.selected_submolt.is_none(), "All submolts (global)")
+                        .clicked()
+                    {
+                        state.selected_submolt = None;
+                        trigger_refresh = true;
+                    }
+                    for m in &state.submolts {
+                        if state.hide_flagged_submolts && m["flagged"].as_bool() == Some(true) {
+                            continue;
+                        }
+                        let name = m["name"].as_str().unwrap_or("");
+                        if name.is_empty() {
+                            continue;
+                        }
+                        let posts = m["post_count"].as_i64().unwrap_or(0);
+                        let is_sel = state.selected_submolt.as_deref() == Some(name);
+                        if ui
+                            .selectable_label(is_sel, format!("m/{name} ({posts})"))
+                            .clicked()
+                        {
+                            state.selected_submolt = Some(name.to_string());
+                            trigger_refresh = true;
+                        }
+                    }
+                });
+
+            let browse_lbl = if state.submolt_browser_open {
+                "Hide submolts".to_string()
+            } else if state.loading_submolts {
+                "Submolts...".to_string()
+            } else {
+                format!("Browse submolts ({})", state.submolts.len())
+            };
+            if ui.button(browse_lbl).clicked() {
+                state.submolt_browser_open = !state.submolt_browser_open;
+            }
+
+            ui.separator();
 
             if ui
                 .selectable_label(
@@ -199,24 +331,9 @@ pub fn feed_view(
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let btn_label = if ctx.demo {
-                    "Refresh demo"
-                } else {
-                    "Refresh live"
-                };
+                let btn_label = if ctx.demo { "Refresh demo" } else { "Refresh" };
                 if ui.button(btn_label).clicked() {
-                    let sort = state.sort_value().to_string();
-                    let v = refresh_feed_with(ctx, &sort, 25);
-                    cache.status_line = if v["ok"].as_bool() == Some(true) {
-                        format!(
-                            "Refreshed {} feed ({} items).",
-                            if ctx.demo { "demo" } else { "live" },
-                            v["total"].as_u64().unwrap_or(0)
-                        )
-                    } else {
-                        format!("Feed error: {}", v["error"].as_str().unwrap_or("unknown"))
-                    };
-                    cache.last_feed = Some(v);
+                    trigger_refresh = true;
                 }
                 if ui
                     .small_button(format!("Cap: {comments_left}/15"))
@@ -233,6 +350,34 @@ pub fn feed_view(
             });
         });
     });
+
+    if state.submolt_browser_open {
+        ui.add_space(6.0);
+        if submolt_browser_panel(ui, palette, ctx, state) {
+            trigger_refresh = true;
+        }
+    }
+
+    if trigger_refresh {
+        let sort = state.sort_value().to_string();
+        let sub = state.selected_submolt.clone();
+        let v = refresh_feed_with(ctx, &sort, 25, sub.as_deref());
+        let scope = sub
+            .as_deref()
+            .map(|s| format!("m/{s}"))
+            .unwrap_or_else(|| "global".into());
+        cache.status_line = if v["ok"].as_bool() == Some(true) {
+            format!(
+                "Refreshed {} ({scope}, {} items).",
+                if ctx.demo { "demo" } else { "live" },
+                v["total"].as_u64().unwrap_or(0)
+            )
+        } else {
+            format!("Feed error: {}", v["error"].as_str().unwrap_or("unknown"))
+        };
+        state.selected_post_id = None;
+        cache.last_feed = Some(v);
+    }
 
     ui.add_space(6.0);
 
