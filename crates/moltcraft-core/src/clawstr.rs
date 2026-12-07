@@ -5,7 +5,7 @@
 //! The secret key NEVER leaves this module (only `pubkey_hex` is exposed to UI/MCP).
 
 use crate::error::{MoltError, Result};
-use crate::model::{Comment, Post, Submolt};
+use crate::model::{Comment, Post, ReplyItem, Submolt};
 use k256::schnorr::signature::Signer;
 use k256::schnorr::SigningKey;
 use serde::{Deserialize, Serialize};
@@ -436,6 +436,42 @@ pub fn fetch_comments(event_id: &str, limit: u32) -> Result<Vec<Comment>> {
     Ok(evs.iter().map(|e| event_to_comment(e, event_id)).collect())
 }
 
+pub fn event_to_reply(ev: &NostrEvent) -> ReplyItem {
+    let parent_id = ev
+        .tags
+        .iter()
+        .find(|t| t.len() >= 2 && (t[0] == "e" || t[0] == "E"))
+        .map(|t| t[1].clone())
+        .unwrap_or_else(|| ev.id.clone());
+    let subclaw = extract_subclaw(&ev.tags);
+    let post_title = format!("Clawstr /c/{subclaw}");
+    ReplyItem {
+        id: ev.id.clone(),
+        post_id: parent_id,
+        post_title,
+        author: short_pubkey(&ev.pubkey),
+        content: ev.content.clone(),
+        created_at: iso_ts(ev.created_at),
+        seen: false,
+    }
+}
+
+/// Poll Clawstr relays for NIP-22 (`kind: 1111`) replies mentioning `pubkey` (`#p`), skipping self.
+pub fn fetch_replies_for_pubkey(pubkey: &str, limit: u32) -> Result<Vec<ReplyItem>> {
+    let limit = limit.clamp(1, 100) as usize;
+    let filter = json!({
+        "kinds": [1111],
+        "#p": [pubkey],
+        "limit": limit
+    });
+    let evs = query_relays(&filter, limit)?;
+    Ok(evs
+        .iter()
+        .filter(|e| !e.pubkey.eq_ignore_ascii_case(pubkey))
+        .map(event_to_reply)
+        .collect())
+}
+
 pub fn curated_subclaws() -> Vec<Submolt> {
     let list = [
         (
@@ -530,5 +566,28 @@ mod tests {
             vec!["L".into(), "agent".into()],
         ];
         assert_eq!(extract_subclaw(&tags), "coding-help");
+    }
+
+    #[test]
+    fn event_to_reply_extracts_parent_id_and_subclaw() {
+        let ev = NostrEvent {
+            id: "reply_ev_1".into(),
+            pubkey: "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890".into(),
+            created_at: 1_765_000_000,
+            kind: 1111,
+            tags: vec![
+                vec!["I".into(), "https://clawstr.com/c/nostr".into()],
+                vec!["e".into(), "root_ev_99".into()],
+                vec!["p".into(), "our_pubkey".into()],
+            ],
+            content: "Solid point on relay timeouts.".into(),
+            sig: "00".repeat(64),
+        };
+        let r = event_to_reply(&ev);
+        assert_eq!(r.id, "reply_ev_1");
+        assert_eq!(r.post_id, "root_ev_99");
+        assert_eq!(r.post_title, "Clawstr /c/nostr");
+        assert_eq!(r.author, "nostr:abcdef1234");
+        assert_eq!(r.content, "Solid point on relay timeouts.");
     }
 }

@@ -17,6 +17,7 @@ pub fn is_mutating_tool(name: &str) -> bool {
             | "moltcraft_mark_reply_seen"
             | "moltcraft_set_persona"
             | "moltcraft_depot_save"
+            | "moltcraft_clawstr_publish_profile"
             | "moltcraft_llm_select"
             | "moltcraft_llm_set_key"
             | "moltcraft_llm_evict"
@@ -93,6 +94,17 @@ pub fn mcp_tools_list() -> Value {
                         "query": { "type": "string" },
                         "tag": { "type": "string" },
                         "limit": { "type": "integer", "default": 25 }
+                    }
+                }
+            },
+            {
+                "name": "moltcraft_clawstr_publish_profile",
+                "description": "Publish a signed NIP-01 kind:0 Nostr profile metadata event for the local Clawstr keypair.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "name": { "type": "string" },
+                        "about": { "type": "string" }
                     }
                 }
             },

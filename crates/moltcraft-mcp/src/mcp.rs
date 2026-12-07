@@ -125,6 +125,11 @@ pub fn handle_mcp_call(ctx: &Ctx, name: &str, args: &Value, readonly: bool) -> V
                 .clamp(1, 200) as u32;
             dispatch(ctx, Command::DepotList { query, tag, limit })
         }
+        "moltcraft_clawstr_publish_profile" => {
+            let name = arg_opt_str(args, "name");
+            let about = arg_opt_str(args, "about");
+            dispatch(ctx, Command::ClawstrPublishProfile { name, about })
+        }
         "moltcraft_feed" => {
             let sort = args
                 .get("sort")

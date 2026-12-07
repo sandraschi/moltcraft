@@ -108,6 +108,12 @@ pub enum Command {
         network: String,
     },
     ClawstrInit,
+    ClawstrPublishProfile {
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        about: Option<String>,
+    },
     Skills,
     SkillRead {
         name: String,
@@ -361,6 +367,60 @@ fn run(ctx: &Ctx, cmd: Command) -> Result<Value> {
             let pubkey = crate::clawstr::generate_and_save_key(&ctx.data_dir)?;
             ctx.store.audit("clawstr_init", &pubkey)?;
             Ok(json!({"pubkey": pubkey, "relays": crate::clawstr::DEFAULT_RELAYS}))
+        }
+        Command::ClawstrPublishProfile { name, about } => {
+            if ctx.demo {
+                return Err(MoltError::Blocked(
+                    "profile publish requires live mode (disable demo in ui.json)".into(),
+                ));
+            }
+            let pubkey = ctx.clawstr_pubkey().ok_or_else(|| {
+                MoltError::Blocked("generate a local Nostr keypair first (ClawstrInit)".into())
+            })?;
+            let active_name = ctx
+                .store
+                .kv_get("active_persona")?
+                .unwrap_or_else(|| ctx.persona.name.clone());
+            let active = crate::persona::Persona::find_by_name(&ctx.data_dir, &active_name)
+                .unwrap_or_else(|| ctx.persona.clone());
+            let profile_name = name
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(active.name);
+            let default_about = active
+                .text
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("---"))
+                .unwrap_or("Human-supervised AI agent operated via MoltCraft.")
+                .chars()
+                .take(280)
+                .collect::<String>();
+            let profile_about = about
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(default_about);
+            let ev = crate::clawstr::build_profile_event(
+                &ctx.data_dir,
+                &profile_name,
+                &profile_about,
+                ctx.now(),
+            )?;
+            let relays_ok = crate::clawstr::publish_event(&ev)?;
+            ctx.store.audit(
+                "clawstr_profile",
+                &format!(
+                    "event={}, name={}, relays={}",
+                    ev.id, profile_name, relays_ok
+                ),
+            )?;
+            Ok(json!({
+                "event_id": ev.id,
+                "pubkey": pubkey,
+                "name": profile_name,
+                "about": profile_about,
+                "relays_ok": relays_ok
+            }))
         }
         Command::Skills => {
             let items: Vec<Value> = crate::skills::list()
@@ -644,6 +704,11 @@ fn check_replies(ctx: &Ctx) -> Result<Value> {
     let self_name = ctx.persona.name.to_lowercase();
     let raw: Vec<ReplyItem> = if ctx.demo {
         demo::demo_replies()?
+    } else if ctx.is_clawstr() {
+        match ctx.clawstr_pubkey() {
+            Some(pk) => crate::clawstr::fetch_replies_for_pubkey(&pk, 35)?,
+            None => Vec::new(),
+        }
     } else {
         let watched = ctx.store.watched_post_ids(10)?;
         let c = client(ctx);

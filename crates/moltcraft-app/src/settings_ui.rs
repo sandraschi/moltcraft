@@ -332,6 +332,32 @@ fn moltbook_settings(
         Some(pk) => {
             ui.monospace(format!("Nostr pubkey: {pk}"));
             ui.label("Secret key stays local in clawstr_key.json (never logged or shared).");
+            ui.horizontal(|ui| {
+                let pub_btn = ui
+                    .add_enabled(
+                        !ctx.demo,
+                        egui::Button::new("Publish Nostr Profile (kind: 0)"),
+                    )
+                    .on_disabled_hover_text(
+                        "Disable Demo mode in ui.json to publish a live kind:0 Nostr profile.",
+                    );
+                if pub_btn.clicked() {
+                    let v = dispatch(
+                        ctx,
+                        Command::ClawstrPublishProfile {
+                            name: None,
+                            about: None,
+                        },
+                    );
+                    cache.status_line = if v["ok"].as_bool() == Some(true) {
+                        let n = v["data"]["name"].as_str().unwrap_or("Inugami");
+                        let relays = v["data"]["relays_ok"].as_u64().unwrap_or(0);
+                        format!("Published kind:0 Nostr profile for {n} to {relays} relay(s).")
+                    } else {
+                        crate::views::bus_status(&v)
+                    };
+                }
+            });
         }
         None => {
             ui.label(
