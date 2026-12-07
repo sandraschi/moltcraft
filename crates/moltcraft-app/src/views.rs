@@ -246,6 +246,21 @@ fn budget_view(
     cache: &mut UiCache,
     ctx: &Ctx,
 ) {
+    egui::ScrollArea::vertical()
+        .id_salt("budget_page_scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            budget_view_inner(ui, locale, palette, cache, ctx);
+        });
+}
+
+fn budget_view_inner(
+    ui: &mut egui::Ui,
+    locale: AppLocale,
+    palette: &SkinPalette,
+    cache: &mut UiCache,
+    ctx: &Ctx,
+) {
     ui.horizontal(|ui| {
         ui.label(
             RichText::new(Page::Budget.label(locale))

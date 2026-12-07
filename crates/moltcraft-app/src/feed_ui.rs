@@ -44,6 +44,22 @@ pub fn feed_view(
     ctx: &Ctx,
     state: &mut FeedUiState,
 ) {
+    egui::ScrollArea::vertical()
+        .id_salt("feed_page_scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            feed_view_inner(ui, locale, palette, cache, ctx, state);
+        });
+}
+
+fn feed_view_inner(
+    ui: &mut egui::Ui,
+    locale: AppLocale,
+    palette: &SkinPalette,
+    cache: &mut UiCache,
+    ctx: &Ctx,
+    state: &mut FeedUiState,
+) {
     // Page header
     ui.horizontal(|ui| {
         ui.label(
@@ -244,7 +260,7 @@ pub fn feed_view(
         }
         egui::ScrollArea::vertical()
             .id_salt("feed_list_scroll")
-            .max_height(240.0)
+            .max_height(210.0)
             .show(ui, |ui| {
                 egui::Grid::new("feed_grid")
                     .striped(true)

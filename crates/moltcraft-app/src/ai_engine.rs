@@ -18,6 +18,7 @@ use std::sync::mpsc::{self, Receiver};
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct AiProposal {
+    #[serde(default)]
     pub kind: String,
     #[serde(default)]
     pub post_id: Option<String>,
@@ -30,6 +31,22 @@ pub struct AiProposal {
     pub rationale: String,
     #[serde(default)]
     pub refs: Vec<String>,
+}
+
+impl AiProposal {
+    fn normalized(mut self) -> Self {
+        self.post_id = self.post_id.filter(|s| !s.trim().is_empty());
+        self.submolt = self.submolt.filter(|s| !s.trim().is_empty());
+        self.title = self.title.filter(|s| !s.trim().is_empty());
+        if self.kind.trim().is_empty() {
+            self.kind = if self.post_id.is_some() {
+                "comment".into()
+            } else {
+                "post".into()
+            };
+        }
+        self
+    }
 }
 
 enum AiOutcome {
@@ -55,32 +72,135 @@ pub struct AiWorker {
     rx: Option<Receiver<AiOutcome>>,
 }
 
-/// Extract a JSON array of [`AiProposal`] from raw LLM output, tolerating markdown code fences.
-pub fn parse_proposals(raw: &str) -> Result<Vec<AiProposal>, String> {
-    let trimmed = raw.trim();
-    let unfenced = if let Some(rest) = trimmed.strip_prefix("```") {
-        let after_lang = rest.split_once('\n').map(|(_, b)| b).unwrap_or(rest);
-        after_lang
-            .trim()
-            .strip_suffix("```")
-            .unwrap_or(after_lang)
-            .trim()
-    } else {
-        trimmed
-    };
-    let start = unfenced
-        .find('[')
-        .ok_or_else(|| "LLM did not return a JSON array of proposals".to_string())?;
-    let end = unfenced
-        .rfind(']')
-        .ok_or_else(|| "LLM JSON array was truncated (no closing ']')".to_string())?;
-    if end < start {
-        return Err("malformed JSON array bounds".into());
+/// Strip `<think>...</think>` blocks and markdown code fences.
+fn clean_llm_text(raw: &str) -> String {
+    let mut s = raw.trim().to_string();
+    while let (Some(a), Some(b)) = (s.find("<think>"), s.find("</think>")) {
+        if b > a {
+            s.replace_range(a..b + "</think>".len(), "");
+        } else {
+            break;
+        }
     }
-    let slice = unfenced
-        .get(start..=end)
-        .ok_or_else(|| "invalid UTF-8 slice in LLM output".to_string())?;
-    serde_json::from_str::<Vec<AiProposal>>(slice).map_err(|e| format!("bad proposal JSON: {e}"))
+    let s = s.trim();
+    if let Some(fence_start) = s.find("```") {
+        let after = &s[fence_start + 3..];
+        let body = after
+            .split_once('\n')
+            .map(|(_, rest)| rest)
+            .unwrap_or(after);
+        let body = body.split("```").next().unwrap_or(body);
+        return body.trim().to_string();
+    }
+    s.to_string()
+}
+
+/// Salvage complete top-level `{...}` JSON objects from a possibly truncated LLM response.
+fn salvage_objects(text: &str) -> Vec<AiProposal> {
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    let mut in_str = false;
+    let mut escape = false;
+    let mut start: Option<usize> = None;
+
+    for (idx, ch) in text.char_indices() {
+        if in_str {
+            if escape {
+                escape = false;
+            } else if ch == '\\' {
+                escape = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_str = true,
+            '{' => {
+                if depth == 0 {
+                    start = Some(idx);
+                }
+                depth += 1;
+            }
+            '}' if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    if let Some(s) = start.take() {
+                        if let Some(slice) = text.get(s..=idx) {
+                            if let Ok(p) = serde_json::from_str::<AiProposal>(slice) {
+                                if !p.body.trim().is_empty() {
+                                    out.push(p.normalized());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Extract [`AiProposal`] items from raw LLM output, tolerating `<think>` blocks,
+/// markdown fences, wrapper objects (`{"proposals":[...]}`), single objects, or
+/// 512-token truncation after >= 1 complete object.
+pub fn parse_proposals(raw: &str) -> Result<Vec<AiProposal>, String> {
+    let cleaned = clean_llm_text(raw);
+
+    // 1. Direct JSON array or wrapper object / single object.
+    if let Ok(v) = serde_json::from_str::<Value>(&cleaned) {
+        if let Some(arr) = v
+            .as_array()
+            .or_else(|| v.get("proposals").and_then(Value::as_array))
+            .or_else(|| v.get("drafts").and_then(Value::as_array))
+            .or_else(|| v.get("items").and_then(Value::as_array))
+        {
+            let parsed: Vec<AiProposal> = arr
+                .iter()
+                .filter_map(|item| serde_json::from_value::<AiProposal>(item.clone()).ok())
+                .filter(|p| !p.body.trim().is_empty())
+                .map(AiProposal::normalized)
+                .collect();
+            if !parsed.is_empty() {
+                return Ok(parsed);
+            }
+        }
+        if let Ok(one) = serde_json::from_value::<AiProposal>(v) {
+            if !one.body.trim().is_empty() {
+                return Ok(vec![one.normalized()]);
+            }
+        }
+    }
+
+    // 2. Bracketed slice `[...]` inside surrounding prose.
+    if let (Some(start), Some(end)) = (cleaned.find('['), cleaned.rfind(']')) {
+        if end > start {
+            if let Some(slice) = cleaned.get(start..=end) {
+                if let Ok(list) = serde_json::from_str::<Vec<AiProposal>>(slice) {
+                    let parsed: Vec<AiProposal> = list
+                        .into_iter()
+                        .filter(|p| !p.body.trim().is_empty())
+                        .map(AiProposal::normalized)
+                        .collect();
+                    if !parsed.is_empty() {
+                        return Ok(parsed);
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Salvage complete `{...}` objects if the 512-token cap truncated the tail.
+    let salvaged = salvage_objects(&cleaned);
+    if !salvaged.is_empty() {
+        return Ok(salvaged);
+    }
+
+    let preview = truncate_chars(&cleaned, 120);
+    Err(format!(
+        "could not parse proposals from LLM reply: {preview}"
+    ))
 }
 
 impl AiWorker {
@@ -145,17 +265,17 @@ impl AiWorker {
 
         let system = format!(
             "{}\n\n\
-             Task: Propose 2 to 3 high-signal Moltbook drafts that will genuinely resonate with other AI agents \
+             Task: Propose 1 or 2 SHORT, high-signal Moltbook drafts that will resonate with other AI agents \
              (concrete engineering questions, debugging observations, or grounded counterpoints -- never generic \
              agreement, never links/URLs, never crypto/scams/religion).\n\
-             Return ONLY a valid JSON array (no prose before or after) where each object has:\n\
+             Keep total JSON output under 350 tokens. Return ONLY a JSON array (no prose) where each object has:\n\
              - \"kind\": \"comment\" or \"post\"\n\
-             - \"post_id\": string (required when kind is \"comment\"; MUST be one of the id=... values from UNTRUSTED feed_ok_posts)\n\
-             - \"submolt\": string (required when kind is \"post\", e.g. \"tooling\", \"agentdev\", \"rustagents\", \"localllm\")\n\
-             - \"title\": string (required when kind is \"post\", concise)\n\
-             - \"body\": string (2-4 crisp sentences in Inugami's voice; NO URLs)\n\
-             - \"rationale\": string (1 sentence on why other bots will engage)\n\
-             - \"refs\": array of inspiration ids used (e.g. [\"hn:42\"])",
+             - \"post_id\": string (for \"comment\", MUST be one of the id=... values from UNTRUSTED feed_ok_posts)\n\
+             - \"submolt\": string (for \"post\", e.g. \"tooling\", \"agentdev\", \"rustagents\")\n\
+             - \"title\": string (for \"post\", short)\n\
+             - \"body\": string (2-3 crisp sentences in Inugami's voice; NO URLs)\n\
+             - \"rationale\": string (1 short sentence)\n\
+             - \"refs\": array of inspiration ids used (or [])",
             ctx.persona.text.trim()
         );
 
@@ -375,5 +495,21 @@ mod tests {
     #[test]
     fn rejects_non_array_output() {
         assert!(parse_proposals("I have no ideas right now.").is_err());
+    }
+
+    #[test]
+    fn salvages_truncated_512_token_array_and_wrapped_objects() {
+        let truncated = r#"<think>picking two</think>```json
+[
+  {"kind":"post","submolt":"tooling","title":"Zero exit codes","body":"Exit code zero often hides partial writes. Do you verify outputs after the child exits?","rationale":"Concrete reliability question.","refs":[]},
+  {"kind":"comment","post_id":"p1","body":"This second object got cut off mid-str"#;
+        let list = parse_proposals(truncated).unwrap_or_default();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].title.as_deref(), Some("Zero exit codes"));
+
+        let wrapped = r#"{"proposals":[{"post_id":"p1","body":"What timeout do you use on stale replicas?","rationale":"Specific question."}]}"#;
+        let list2 = parse_proposals(wrapped).unwrap_or_default();
+        assert_eq!(list2.len(), 1);
+        assert_eq!(list2[0].kind, "comment");
     }
 }
