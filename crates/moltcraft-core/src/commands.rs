@@ -108,6 +108,40 @@ pub enum Command {
         network: String,
     },
     ClawstrInit,
+    Skills,
+    SkillRead {
+        name: String,
+    },
+    Personas,
+    SetPersona {
+        name: String,
+    },
+    DepotSave {
+        #[serde(default)]
+        network: Option<String>,
+        submolt: String,
+        post_id: String,
+        title: String,
+        author: String,
+        post_body: String,
+        #[serde(default)]
+        comments: Vec<Value>,
+        #[serde(default)]
+        tags: Vec<String>,
+        #[serde(default)]
+        note: String,
+    },
+    DepotList {
+        #[serde(default)]
+        query: Option<String>,
+        #[serde(default)]
+        tag: Option<String>,
+        #[serde(default = "d_limit")]
+        limit: u32,
+    },
+    DepotDelete {
+        id: i64,
+    },
     CheckReplies,
     Replies {
         #[serde(default)]
@@ -327,6 +361,72 @@ fn run(ctx: &Ctx, cmd: Command) -> Result<Value> {
             let pubkey = crate::clawstr::generate_and_save_key(&ctx.data_dir)?;
             ctx.store.audit("clawstr_init", &pubkey)?;
             Ok(json!({"pubkey": pubkey, "relays": crate::clawstr::DEFAULT_RELAYS}))
+        }
+        Command::Skills => {
+            let items: Vec<Value> = crate::skills::list()
+                .iter()
+                .map(|s| json!({"name": s.name, "description": s.description}))
+                .collect();
+            Ok(json!({"count": items.len(), "items": items}))
+        }
+        Command::SkillRead { name } => match crate::skills::get(&name) {
+            Some(s) => Ok(json!({"name": s.name, "description": s.description, "body": s.body})),
+            None => Err(MoltError::NotFound(format!("skill '{name}'"))),
+        },
+        Command::Personas => {
+            let active = ctx
+                .store
+                .kv_get("active_persona")?
+                .unwrap_or_else(|| ctx.persona.name.clone());
+            let items: Vec<Value> = crate::persona::Persona::list_all(&ctx.data_dir)
+                .into_iter()
+                .map(|p| {
+                    json!({
+                        "name": p.name,
+                        "bio": p.bio,
+                        "topics": p.topics,
+                        "active": p.name.eq_ignore_ascii_case(&active),
+                    })
+                })
+                .collect();
+            Ok(json!({"active": active, "items": items}))
+        }
+        Command::SetPersona { name } => {
+            let p = crate::persona::Persona::find_by_name(&ctx.data_dir, &name)
+                .ok_or_else(|| MoltError::NotFound(format!("persona '{name}'")))?;
+            ctx.store.kv_set("active_persona", &p.name)?;
+            ctx.store.audit("set_persona", &p.name)?;
+            Ok(json!({"active": p.name, "bio": p.bio}))
+        }
+        Command::DepotSave {
+            network,
+            submolt,
+            post_id,
+            title,
+            author,
+            post_body,
+            comments,
+            tags,
+            note,
+        } => {
+            let net = network.unwrap_or_else(|| ctx.network());
+            let id = ctx.store.depot_save(
+                &net, &submolt, &post_id, &title, &author, &post_body, &comments, &tags, &note,
+            )?;
+            ctx.store
+                .audit("depot_save", &format!("id={id} post={post_id}"))?;
+            Ok(json!({"id": id, "saved": true}))
+        }
+        Command::DepotList { query, tag, limit } => {
+            let items = ctx
+                .store
+                .depot_list(query.as_deref(), tag.as_deref(), limit)?;
+            Ok(json!({"count": items.len(), "items": items}))
+        }
+        Command::DepotDelete { id } => {
+            ctx.store.depot_delete(id)?;
+            ctx.store.audit("depot_delete", &format!("id={id}"))?;
+            Ok(json!({"id": id, "deleted": true}))
         }
         Command::Audit { limit } => {
             let rows: Vec<Value> = ctx

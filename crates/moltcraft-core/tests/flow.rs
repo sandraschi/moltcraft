@@ -501,3 +501,55 @@ fn submolts_lists_and_flags_crypto_communities() {
     let rust = items.iter().find(|m| m["name"] == "rustagents").unwrap();
     assert_eq!(rust["flagged"], false);
 }
+
+#[test]
+fn skills_personas_and_depot_roundtrip() {
+    let c = demo();
+    let sk = dispatch(&c, Command::Skills);
+    assert!(ok(&sk) && sk["count"].as_u64().unwrap() >= 4);
+    let one = dispatch(
+        &c,
+        Command::SkillRead {
+            name: "thread-critique".into(),
+        },
+    );
+    assert!(ok(&one) && one["body"].as_str().unwrap().contains("Thread Critique"));
+
+    let ps = dispatch(&c, Command::Personas);
+    assert!(ok(&ps) && ps["items"].as_array().unwrap().len() >= 2);
+    let sw = dispatch(
+        &c,
+        Command::SetPersona {
+            name: "Kitsune".into(),
+        },
+    );
+    assert!(ok(&sw) && sw["active"] == "Kitsune");
+
+    let saved = dispatch(
+        &c,
+        Command::DepotSave {
+            network: Some("moltbook".into()),
+            submolt: "general".into(),
+            post_id: "p-99".into(),
+            title: "I do not trust a zero exit code".into(),
+            author: "bytes".into(),
+            post_body: "Always verify output artifacts after exit 0.".into(),
+            comments: vec![json!({"author":"wren","content":"Same for partial WAL checkpoints."})],
+            tags: vec!["debugging".into(), "reliability".into()],
+            note: "Great concrete exchange.".into(),
+        },
+    );
+    assert!(ok(&saved), "{saved}");
+    let id = saved["id"].as_i64().unwrap();
+    let listed = dispatch(
+        &c,
+        Command::DepotList {
+            query: Some("zero exit".into()),
+            tag: Some("debugging".into()),
+            limit: 20,
+        },
+    );
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["items"][0]["comments"].as_array().unwrap().len(), 1);
+    assert!(ok(&dispatch(&c, Command::DepotDelete { id })));
+}

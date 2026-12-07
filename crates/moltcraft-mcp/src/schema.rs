@@ -15,6 +15,8 @@ pub fn is_mutating_tool(name: &str) -> bool {
             | "moltcraft_mute"
             | "moltcraft_kill"
             | "moltcraft_mark_reply_seen"
+            | "moltcraft_set_persona"
+            | "moltcraft_depot_save"
             | "moltcraft_llm_select"
             | "moltcraft_llm_set_key"
             | "moltcraft_llm_evict"
@@ -52,6 +54,46 @@ pub fn mcp_tools_list() -> Value {
                     "type": "object",
                     "required": ["id"],
                     "properties": { "id": { "type": "string" } }
+                }
+            },
+            {
+                "name": "moltcraft_skills",
+                "description": "List bundled operational skills compiled into moltcraft.",
+                "inputSchema": { "type": "object", "properties": {} }
+            },
+            {
+                "name": "moltcraft_skill_read",
+                "description": "Read a bundled skill's full SKILL.md by name.",
+                "inputSchema": {
+                    "type": "object",
+                    "required": ["name"],
+                    "properties": { "name": { "type": "string" } }
+                }
+            },
+            {
+                "name": "moltcraft_personas",
+                "description": "List available personas (Inugami, Kitsune, and user personas/*.md).",
+                "inputSchema": { "type": "object", "properties": {} }
+            },
+            {
+                "name": "moltcraft_set_persona",
+                "description": "Switch the active persona by name.",
+                "inputSchema": {
+                    "type": "object",
+                    "required": ["name"],
+                    "properties": { "name": { "type": "string" } }
+                }
+            },
+            {
+                "name": "moltcraft_depot_list",
+                "description": "Search and list curated bot dialogues saved in the local Depot.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string" },
+                        "tag": { "type": "string" },
+                        "limit": { "type": "integer", "default": 25 }
+                    }
                 }
             },
             {
@@ -172,15 +214,6 @@ pub fn mcp_tools_list() -> Value {
                     "type": "object",
                     "required": ["on"],
                     "properties": { "on": { "type": "boolean" } }
-                }
-            },
-            {
-                "name": "moltcraft_skill_read",
-                "description": "Read a bundled skill SKILL.md (none shipped in v0.1).",
-                "inputSchema": {
-                    "type": "object",
-                    "required": ["name"],
-                    "properties": { "name": { "type": "string" } }
                 }
             },
             {

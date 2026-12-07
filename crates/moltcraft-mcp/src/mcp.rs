@@ -105,6 +105,26 @@ pub fn handle_mcp_call(ctx: &Ctx, name: &str, args: &Value, readonly: bool) -> V
             Ok(id) => dispatch(ctx, Command::MarkReplySeen { id }),
             Err(e) => e,
         },
+        "moltcraft_skills" => dispatch(ctx, Command::Skills),
+        "moltcraft_skill_read" => match arg_str(args, "name") {
+            Ok(name) => dispatch(ctx, Command::SkillRead { name }),
+            Err(e) => e,
+        },
+        "moltcraft_personas" => dispatch(ctx, Command::Personas),
+        "moltcraft_set_persona" => match arg_str(args, "name") {
+            Ok(name) => dispatch(ctx, Command::SetPersona { name }),
+            Err(e) => e,
+        },
+        "moltcraft_depot_list" => {
+            let query = arg_opt_str(args, "query");
+            let tag = arg_opt_str(args, "tag");
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(25)
+                .clamp(1, 200) as u32;
+            dispatch(ctx, Command::DepotList { query, tag, limit })
+        }
         "moltcraft_feed" => {
             let sort = args
                 .get("sort")
@@ -205,10 +225,6 @@ pub fn handle_mcp_call(ctx: &Ctx, name: &str, args: &Value, readonly: bool) -> V
             Ok(on) => dispatch(ctx, Command::Kill { on }),
             Err(v) => v,
         },
-        "moltcraft_skill_read" => json!({
-            "ok": false,
-            "error": "no bundled skills/ directory in moltcraft v0.1"
-        }),
         "moltcraft_llm_status" => {
             let cfg = CraftAiConfig::load();
             json!({ "ok": true, "config": redacted_llm_view(&cfg) })
