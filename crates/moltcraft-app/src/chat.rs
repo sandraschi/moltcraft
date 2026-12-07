@@ -1,12 +1,14 @@
 //! Inugami chat dock: slash commands plus fleet LLM via `craft-ai-ui` / `~/.craft/ai_config.json`.
 
-use craft_ai_ui::complete_live;
+use crate::stream_llm::{stream_chat, StreamEvent};
 use craft_ai_ui::craft_ai_core::CraftAiConfig;
 use eframe::egui::{self, Color32};
 use moltcraft_core::triage::{fence_untrusted, truncate_chars};
 use moltcraft_core::{dispatch, Command, Ctx};
 use serde_json::Value;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
 
 pub struct ChatDock {
     pub input: String,
@@ -15,7 +17,11 @@ pub struct ChatDock {
     pub error: Option<String>,
     /// Optional untrusted post attached from Feed triage (`(post_id, fenced_block)`).
     pub attached_post: Option<(String, String)>,
-    rx: Option<Receiver<Result<(String, u128), String>>>,
+    /// Partial assistant reply accumulating token-by-token while `busy` is true.
+    streaming_buf: String,
+    active_persona_name: String,
+    cancel: Option<Arc<AtomicBool>>,
+    rx: Option<Receiver<StreamEvent>>,
 }
 
 pub fn build_system_prompt(persona_text: &str, attached_post: Option<&str>) -> String {
@@ -84,6 +90,9 @@ impl ChatDock {
             busy: false,
             error: None,
             attached_post: None,
+            streaming_buf: String::new(),
+            active_persona_name: "Inugami".to_string(),
+            cancel: None,
             rx: None,
         }
     }
@@ -103,26 +112,58 @@ impl ChatDock {
         if self.busy {
             ctx.request_repaint();
         }
-        let Some(rx) = self.rx.as_ref() else {
+        let Some(rx) = self.rx.take() else {
             return;
         };
-        if let Ok(res) = rx.try_recv() {
-            self.rx = None;
-            self.busy = false;
-            match res {
-                Ok((reply, ms)) => {
-                    self.error = None;
-                    append_transcript(
-                        &moltcraft_core::default_data_dir(),
-                        "assistant",
-                        "assistant",
-                        &reply,
-                    );
-                    self.history.push(("assistant".to_string(), reply));
-                    let _ms = ms;
+        let mut finished = false;
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                StreamEvent::Delta(chunk) => {
+                    self.streaming_buf.push_str(&chunk);
                 }
-                Err(e) => self.error = Some(e),
+                StreamEvent::Done => {
+                    let reply = std::mem::take(&mut self.streaming_buf);
+                    if !reply.is_empty() {
+                        append_transcript(
+                            &moltcraft_core::default_data_dir(),
+                            &self.active_persona_name,
+                            "assistant",
+                            &reply,
+                        );
+                        self.history.push(("assistant".to_string(), reply));
+                    }
+                    self.error = None;
+                    finished = true;
+                    break;
+                }
+                StreamEvent::Cancelled => {
+                    let partial = std::mem::take(&mut self.streaming_buf);
+                    if !partial.trim().is_empty() {
+                        let text = format!("{partial} [cancelled]");
+                        append_transcript(
+                            &moltcraft_core::default_data_dir(),
+                            &self.active_persona_name,
+                            "assistant",
+                            &text,
+                        );
+                        self.history.push(("assistant".to_string(), text));
+                    }
+                    finished = true;
+                    break;
+                }
+                StreamEvent::Error(e) => {
+                    self.streaming_buf.clear();
+                    self.error = Some(e);
+                    finished = true;
+                    break;
+                }
             }
+        }
+        if finished {
+            self.busy = false;
+            self.cancel = None;
+        } else {
+            self.rx = Some(rx);
         }
     }
 
@@ -220,8 +261,9 @@ impl ChatDock {
         egui::ScrollArea::vertical()
             .id_salt("moltcraft_chat_scroll")
             .max_height(420.0)
+            .stick_to_bottom(true)
             .show(ui, |ui| {
-                if self.history.is_empty() {
+                if self.history.is_empty() && !self.busy {
                     ui.label(
                         "Rehearse replies with Inugami or run slash commands. Moltbook sends stay human-gated.",
                     );
@@ -231,8 +273,17 @@ impl ChatDock {
                     ui.label(format!("{label}: {text}"));
                 }
                 if self.busy {
-                    ui.spinner();
-                    ui.label("Thinking...");
+                    if !self.streaming_buf.is_empty() {
+                        ui.label(format!("{persona}: {}", self.streaming_buf));
+                    }
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(if self.streaming_buf.is_empty() {
+                            "Thinking..."
+                        } else {
+                            "Streaming..."
+                        });
+                    });
                 }
             });
 
@@ -241,14 +292,19 @@ impl ChatDock {
                 .add_enabled(!self.busy, egui::TextEdit::singleline(&mut self.input))
                 .lost_focus()
                 && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter));
-            let clicked = ui
-                .add_enabled(
-                    !self.busy && !self.input.trim().is_empty(),
-                    egui::Button::new("Send"),
-                )
-                .clicked();
-            if send || clicked {
-                self.try_send(runtime);
+            if self.busy {
+                if ui.button("Cancel").clicked() {
+                    if let Some(flag) = &self.cancel {
+                        flag.store(true, Ordering::Relaxed);
+                    }
+                }
+            } else {
+                let clicked = ui
+                    .add_enabled(!self.input.trim().is_empty(), egui::Button::new("Send"))
+                    .clicked();
+                if send || clicked {
+                    self.try_send(runtime);
+                }
             }
         });
     }
@@ -282,13 +338,17 @@ impl ChatDock {
         let active_persona =
             moltcraft_core::persona::Persona::find_by_name(&runtime.data_dir, &active_name)
                 .unwrap_or_else(|| runtime.persona.clone());
+        self.active_persona_name = active_persona.name.clone();
+        self.streaming_buf.clear();
         let system = build_system_prompt(&active_persona.text, attached);
         let (tx, rx) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_bg = Arc::clone(&cancel);
         self.rx = Some(rx);
+        self.cancel = Some(cancel);
         self.busy = true;
         std::thread::spawn(move || {
-            let res = complete_live(&cfg, &system, &history);
-            let _ = tx.send(res);
+            stream_chat(&cfg, &system, &history, &cancel_bg, &tx);
         });
     }
 

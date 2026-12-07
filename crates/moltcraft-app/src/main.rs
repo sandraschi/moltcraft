@@ -17,6 +17,7 @@ mod help_ui;
 mod queue_ui;
 mod settings_ui;
 mod shell;
+mod stream_llm;
 mod submolt_ui;
 mod views;
 

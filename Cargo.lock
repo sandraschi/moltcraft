@@ -2195,6 +2195,7 @@ dependencies = [
  "moltcraft-core",
  "serde",
  "serde_json",
+ "ureq",
 ]
 
 [[package]]
