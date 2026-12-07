@@ -13,3 +13,7 @@
 .env
 credentials.json
 KIBITZ.md
+
+# editor and agent backup files
+*.bak-*
+*.bak_*
