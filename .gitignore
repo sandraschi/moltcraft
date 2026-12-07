@@ -4,6 +4,7 @@
 **/*.rs.bk
 *.bak
 *.bak.*
+*.bak_*
 *.exe
 *.zip
 *.pdb
