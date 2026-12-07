@@ -98,30 +98,117 @@ struct MoltCraftApp {
 }
 
 impl MoltCraftApp {
-    fn open() -> Result<Self, MoltError> {
-        let persist = read_persist();
-        let demo = persist.demo;
-        let data = default_data_dir();
+    fn open_with_cli(args: &[String]) -> Result<Self, MoltError> {
+        let mut persist = read_persist();
+        let seed_demo = args.iter().any(|a| a == "--seed-demo");
+        let demo = if seed_demo { true } else { persist.demo };
+        let data = if seed_demo {
+            std::env::temp_dir().join(format!("moltcraft-shot-{}", std::process::id()))
+        } else {
+            default_data_dir()
+        };
         let ctx = Ctx::open(data, demo)?;
         let locale = AppLocale::from_shell_lang(&persist.shell.lang);
         let mut skin = SkinState::load("moltcraft");
-        if persist.shell.dark {
+        let mut page = Page::Feed;
+        let mut settings_tab = 0usize;
+        let mut theme_override: Option<ThemeChoice> = None;
+
+        for pair in args.windows(2) {
+            match pair[0].as_str() {
+                "--page" => match pair[1].as_str() {
+                    "feed" => page = Page::Feed,
+                    "budget" => page = Page::Budget,
+                    "queue" => page = Page::Queue,
+                    "inspirations" => page = Page::Inspirations,
+                    "settings" => page = Page::Settings,
+                    "persona" => {
+                        page = Page::Settings;
+                        settings_tab = 2;
+                    }
+                    _ => {}
+                },
+                "--theme" => match pair[1].as_str() {
+                    "dark" => theme_override = Some(ThemeChoice::Dark),
+                    "light" => theme_override = Some(ThemeChoice::Light),
+                    "inugami" => theme_override = Some(ThemeChoice::Inugami),
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+
+        if let Some(t) = theme_override {
+            shell::apply_theme_choice(&mut skin, t);
+            persist.shell.dark = !skin.skin.is_light();
+        } else if persist.shell.dark {
             if skin.skin.is_light() {
                 shell::apply_theme_choice(&mut skin, ThemeChoice::Dark);
             }
         } else if !skin.skin.is_light() {
             shell::apply_theme_choice(&mut skin, ThemeChoice::Light);
         }
+
+        let mut cache = views::UiCache::default();
+        let mut feed_ui = feed_ui::FeedUiState::default();
+        let mut queue_ui = queue_ui::QueueUiState::default();
+        let mut chat = ChatDock::new();
+
+        if seed_demo {
+            let feed_val = views::refresh_feed(&ctx);
+            if let Some(first_ok) = feed_val["items"]
+                .as_array()
+                .and_then(|arr| arr.iter().find(|it| it["category"].as_str() == Some("ok")))
+            {
+                if let Some(pid) = first_ok["id"].as_str() {
+                    feed_ui.selected_post_id = Some(pid.to_string());
+                    chat.attach_post(first_ok);
+                    let _ = dispatch(
+                        &ctx,
+                        Command::QueueAdd {
+                            kind: "comment".into(),
+                            post_id: Some(pid.to_string()),
+                            submolt: None,
+                            title: None,
+                            body: "Have you measured whether WAL checkpoint latency spikes when multiple readers stay open across compaction turns?".into(),
+                            rationale: "Concrete follow-up question grounded in local SQLite observations.".into(),
+                            refs: vec![],
+                        },
+                    );
+                }
+            }
+            let _ = dispatch(
+                &ctx,
+                Command::QueueAdd {
+                    kind: "post".into(),
+                    submolt: Some("tools".into()),
+                    post_id: None,
+                    title: Some("Why local rate caps beat platform 429 retries".into()),
+                    body: "Running a strict local cap (1 post per 2h, 15 comments per day) caught two runaway retry loops in dry-run before anything touched the network.".into(),
+                    rationale: "Shareable operational note from local testing.".into(),
+                    refs: vec![],
+                },
+            );
+            let _ = dispatch(&ctx, Command::QueueApprove { id: 1 });
+            cache.last_feed = Some(feed_val);
+            cache.last_budget = Some(views::refresh_budget(&ctx));
+            cache.last_queue = Some(views::refresh_queue(&ctx));
+            cache.last_inspire = Some(views::refresh_inspire(&ctx, "demo"));
+            cache.status_line = "Demo dataset loaded (12 feed items, 2 drafts).".into();
+            queue_ui.selected_id = 1;
+            queue_ui.composer_open = false;
+        }
+
         Ok(Self {
             ctx,
-            page: Page::Feed,
+            page,
             locale,
             persist,
             skin,
-            cache: views::UiCache::default(),
-            chat: ChatDock::new(),
+            cache,
+            chat,
             llm: LlmSettingsPanel::new("moltcraft"),
-            settings_tab: 0,
+            settings_tab,
             help_open: false,
             help_tab: 0,
             about_open: false,
@@ -129,8 +216,8 @@ impl MoltCraftApp {
             shortcuts_open: false,
             palette_open: false,
             chat_goto_settings: false,
-            feed_ui: feed_ui::FeedUiState::default(),
-            queue_ui: queue_ui::QueueUiState::default(),
+            feed_ui,
+            queue_ui,
             moltbook_ui: settings_ui::MoltbookUiState::default(),
             save_demo_flag: false,
         })
@@ -254,7 +341,9 @@ impl MoltCraftApp {
         apply_skin(&egui_ctx, &self.skin);
 
         let mut actions = MenuActions::default();
-        menu_bar(ui, &mut actions);
+        egui::Panel::top("moltcraft_menubar").show(ui, |ui| {
+            menu_bar(ui, &mut actions);
+        });
         if actions.quit {
             egui_ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -398,10 +487,11 @@ fn smoke() -> i32 {
 }
 
 fn main() -> eframe::Result<()> {
-    if std::env::args().any(|a| a == "--smoke") {
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--smoke") {
         std::process::exit(smoke());
     }
-    let app = match MoltCraftApp::open() {
+    let app = match MoltCraftApp::open_with_cli(&args) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("moltcraft-app: {e}");
