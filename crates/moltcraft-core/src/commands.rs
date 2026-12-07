@@ -311,7 +311,7 @@ fn run(ctx: &Ctx, cmd: Command) -> Result<Value> {
 
 fn post_json(p: &Post, v: &Verdict) -> Value {
     json!({
-        "id": p.id, "title": p.title, "content": triage::truncate_chars(&p.content, 600), "author": p.author,
+        "id": p.id, "title": p.title, "content": triage::truncate_chars(&p.content, 4000), "author": p.author,
         "submolt": p.submolt, "upvotes": p.upvotes, "comment_count": p.comment_count, "created_at": p.created_at,
         "category": v.category.as_str(), "reasons": v.reasons, "topic_hits": v.topic_hits,
     })

@@ -419,19 +419,34 @@ fn post_detail_and_reply(
         }
 
         ui.add_space(6.0);
-        let body_lbl = ui.label(
+        ui.label(
             RichText::new("Post content (untrusted external data):")
                 .size(11.5)
                 .color(palette.text_secondary),
         );
-        let mut body_ro = content.to_string();
-        ui.add(
-            egui::TextEdit::multiline(&mut body_ro)
-                .desired_rows(4)
-                .desired_width(f32::INFINITY)
-                .interactive(false),
-        )
-        .labelled_by(body_lbl.id);
+        egui::Frame::new()
+            .fill(palette.chassis)
+            .stroke(egui::Stroke::new(1.0, palette.card_border))
+            .corner_radius(egui::CornerRadius::same(6))
+            .inner_margin(egui::Margin::same(8))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                egui::ScrollArea::vertical()
+                    .id_salt(("post_content_scroll", id))
+                    .max_height(180.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(content)
+                                    .size(13.0)
+                                    .color(palette.text_primary),
+                            )
+                            .wrap()
+                            .selectable(true),
+                        );
+                    });
+            });
 
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
