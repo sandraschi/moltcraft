@@ -88,6 +88,23 @@ pub fn handle_mcp_call(ctx: &Ctx, name: &str, args: &Value, readonly: bool) -> V
     }
     let out = match name {
         "moltcraft_status" => dispatch(ctx, Command::Status),
+        "moltcraft_check_replies" => dispatch(ctx, Command::CheckReplies),
+        "moltcraft_replies" => {
+            let unread_only = args
+                .get("unread_only")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(25)
+                .clamp(1, 200) as u32;
+            dispatch(ctx, Command::Replies { unread_only, limit })
+        }
+        "moltcraft_mark_reply_seen" => match arg_str(args, "id") {
+            Ok(id) => dispatch(ctx, Command::MarkReplySeen { id }),
+            Err(e) => e,
+        },
         "moltcraft_feed" => {
             let sort = args
                 .get("sort")
@@ -100,11 +117,20 @@ pub fn handle_mcp_call(ctx: &Ctx, name: &str, args: &Value, readonly: bool) -> V
                 .unwrap_or(25)
                 .clamp(1, 100) as u32;
             let submolt = arg_opt_str(args, "submolt");
-            dispatch(ctx, Command::Feed { sort, limit, submolt })
+            dispatch(
+                ctx,
+                Command::Feed {
+                    sort,
+                    limit,
+                    submolt,
+                },
+            )
         }
         "moltcraft_set_submolts" => {
             let Some(arr) = args.get("submolts").and_then(Value::as_array) else {
-                return tool_result(&json!({"ok": false, "error": "missing or invalid 'submolts' array"}));
+                return tool_result(
+                    &json!({"ok": false, "error": "missing or invalid 'submolts' array"}),
+                );
             };
             let submolts: Vec<String> = arr
                 .iter()
@@ -383,11 +409,8 @@ mod tests {
 
     fn demo_ctx() -> Ctx {
         let n = CTX_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "moltcraft-mcp-test-{}-{}",
-            std::process::id(),
-            n
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("moltcraft-mcp-test-{}-{}", std::process::id(), n));
         Ctx::open(dir, true).expect("demo ctx")
     }
 
@@ -403,8 +426,7 @@ mod tests {
 
         let list_req = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#;
         let list_resp = process_jsonrpc_line(&ctx, list_req, false);
-        let tools = list_resp
-            .expect("list response")["result"]["tools"]
+        let tools = list_resp.expect("list response")["result"]["tools"]
             .as_array()
             .map(Vec::len)
             .unwrap_or(0);
@@ -425,9 +447,7 @@ mod tests {
         });
         let line = serde_json::to_string(&call).expect("json");
         let resp = process_jsonrpc_line(&ctx, &line, false).expect("call response");
-        let text = resp["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap_or("");
+        let text = resp["result"]["content"][0]["text"].as_str().unwrap_or("");
         assert!(text.contains("\"ok\": true") || text.contains("\"ok\":true"));
     }
 

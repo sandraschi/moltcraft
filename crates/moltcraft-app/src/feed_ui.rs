@@ -121,7 +121,7 @@ pub fn feed_view(
             value: pending_drafts.to_string(),
             sub: format!("{total_drafts} total in queue"),
             accent: palette.accent_a,
-            target_view: Some(2), // Page::Queue
+            target_view: Some(3), // Page::Queue
             hint: "Click to open Draft Queue",
         },
         HeroKpi {
@@ -129,7 +129,7 @@ pub fn feed_view(
             value: format!("{comments_left}/{comments_cap}"),
             sub: "local rate cap".into(),
             accent: palette.accent_b,
-            target_view: Some(1), // Page::Budget
+            target_view: Some(2), // Page::Budget
             hint: "Click to open Budget Board",
         },
     ];

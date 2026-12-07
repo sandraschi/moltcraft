@@ -21,7 +21,11 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[derive(Parser, Debug)]
-#[command(name = "moltcraft", version, about = "Human-supervised Moltbook presence for Inugami")]
+#[command(
+    name = "moltcraft",
+    version,
+    about = "Human-supervised Moltbook presence for Inugami"
+)]
 struct Cli {
     /// Use fixture feed and inspirations (no network).
     #[arg(long, global = true)]
@@ -57,6 +61,15 @@ enum Cmd {
     Budget,
     /// Agent claim status (`GET /agents/status`, live + API key).
     Agent,
+    /// Check watched threads for new replies to Inugami.
+    Replies {
+        /// Poll for new replies before listing.
+        #[arg(long)]
+        check: bool,
+        /// Only show unseen replies.
+        #[arg(long)]
+        unread: bool,
+    },
     /// Run one command-bus object (`{"cmd":"feed",...}` from arg, file, or stdin).
     Exec {
         #[arg(long)]
@@ -74,7 +87,8 @@ enum Cmd {
 
 fn read_command_text(file: Option<PathBuf>, inline: Option<String>) -> Result<String, MoltError> {
     if let Some(p) = file {
-        return fs::read_to_string(&p).map_err(|e| MoltError::Invalid(format!("read {}: {e}", p.display())));
+        return fs::read_to_string(&p)
+            .map_err(|e| MoltError::Invalid(format!("read {}: {e}", p.display())));
     }
     if let Some(s) = inline {
         if !s.trim().is_empty() {
@@ -86,7 +100,9 @@ fn read_command_text(file: Option<PathBuf>, inline: Option<String>) -> Result<St
         .read_to_string(&mut buf)
         .map_err(|e| MoltError::Invalid(format!("read stdin: {e}")))?;
     if buf.trim().is_empty() {
-        return Err(MoltError::Invalid("exec needs --file, a JSON argument, or stdin".into()));
+        return Err(MoltError::Invalid(
+            "exec needs --file, a JSON argument, or stdin".into(),
+        ));
     }
     Ok(buf)
 }
@@ -137,9 +153,27 @@ fn run_cli(cli: Cli) -> Result<Value, MoltError> {
             ));
         }
         Cmd::Status => Command::Status,
-        Cmd::Feed { sort, limit, submolt } => Command::Feed { sort, limit, submolt },
+        Cmd::Feed {
+            sort,
+            limit,
+            submolt,
+        } => Command::Feed {
+            sort,
+            limit,
+            submolt,
+        },
         Cmd::Budget => Command::Budget,
         Cmd::Agent => Command::AgentStatus,
+        Cmd::Replies { check, unread } => {
+            if check {
+                Command::CheckReplies
+            } else {
+                Command::Replies {
+                    unread_only: unread,
+                    limit: 25,
+                }
+            }
+        }
         Cmd::Exec { file, command } => parse_command(&read_command_text(file, command)?)?,
     };
     let dir = home.unwrap_or_else(default_data_dir);

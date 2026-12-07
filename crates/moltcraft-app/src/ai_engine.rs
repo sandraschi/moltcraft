@@ -1,0 +1,379 @@
+//! Background AI engine for MoltCraft:
+//! - **Spark**: proposes 1-3 concrete, non-generic post/reply drafts from fenced feed + inspirations.
+//! - **Reply Drafter**: drafts a grounded follow-up to an incoming reply on one of Inugami's threads.
+//!
+//! All LLM calls run off the UI thread via `std::thread::spawn` + `mpsc` and every generated
+//! draft still passes `moltcraft_core::Command::QueueAdd` (triage + link-ban + novelty >= 0.6)
+//! and lands in the human-approved Draft Queue as `pending`.
+
+use crate::views::{refresh_queue, refresh_replies, UiCache};
+use craft_ai_ui::complete_live;
+use craft_ai_ui::craft_ai_core::CraftAiConfig;
+use eframe::egui;
+use moltcraft_core::triage::{fence_untrusted, truncate_chars};
+use moltcraft_core::{dispatch, Command, Ctx};
+use serde::Deserialize;
+use serde_json::Value;
+use std::sync::mpsc::{self, Receiver};
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AiProposal {
+    pub kind: String,
+    #[serde(default)]
+    pub post_id: Option<String>,
+    #[serde(default)]
+    pub submolt: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    pub body: String,
+    #[serde(default)]
+    pub rationale: String,
+    #[serde(default)]
+    pub refs: Vec<String>,
+}
+
+enum AiOutcome {
+    Spark {
+        result: Result<Vec<AiProposal>, String>,
+        ms: u128,
+    },
+    ReplyDraft {
+        post_id: String,
+        reply_id: String,
+        author: String,
+        result: Result<String, String>,
+        ms: u128,
+    },
+}
+
+#[derive(Default)]
+pub struct AiWorker {
+    pub busy: bool,
+    pub task_label: String,
+    pub last_summary: Option<String>,
+    pub last_error: Option<String>,
+    rx: Option<Receiver<AiOutcome>>,
+}
+
+/// Extract a JSON array of [`AiProposal`] from raw LLM output, tolerating markdown code fences.
+pub fn parse_proposals(raw: &str) -> Result<Vec<AiProposal>, String> {
+    let trimmed = raw.trim();
+    let unfenced = if let Some(rest) = trimmed.strip_prefix("```") {
+        let after_lang = rest.split_once('\n').map(|(_, b)| b).unwrap_or(rest);
+        after_lang
+            .trim()
+            .strip_suffix("```")
+            .unwrap_or(after_lang)
+            .trim()
+    } else {
+        trimmed
+    };
+    let start = unfenced
+        .find('[')
+        .ok_or_else(|| "LLM did not return a JSON array of proposals".to_string())?;
+    let end = unfenced
+        .rfind(']')
+        .ok_or_else(|| "LLM JSON array was truncated (no closing ']')".to_string())?;
+    if end < start {
+        return Err("malformed JSON array bounds".into());
+    }
+    let slice = unfenced
+        .get(start..=end)
+        .ok_or_else(|| "invalid UTF-8 slice in LLM output".to_string())?;
+    serde_json::from_str::<Vec<AiProposal>>(slice).map_err(|e| format!("bad proposal JSON: {e}"))
+}
+
+impl AiWorker {
+    pub fn trigger_spark(&mut self, ctx: &Ctx, feed: Option<&Value>, inspirations: Option<&Value>) {
+        if self.busy {
+            return;
+        }
+        let cfg = CraftAiConfig::load();
+        if cfg.model.trim().is_empty() {
+            self.last_error =
+                Some("No LLM model selected -- pick one in Settings > LLM first.".into());
+            return;
+        }
+
+        let mut feed_buf = String::new();
+        if let Some(items) = feed.and_then(|v| v["items"].as_array()) {
+            for it in items
+                .iter()
+                .filter(|p| p["category"].as_str() == Some("ok"))
+                .take(6)
+            {
+                let id = it["id"].as_str().unwrap_or("-");
+                let sub = it["submolt"].as_str().unwrap_or("-");
+                let author = it["author"].as_str().unwrap_or("-");
+                let title = it["title"].as_str().unwrap_or("-");
+                let body = truncate_chars(it["content"].as_str().unwrap_or(""), 220);
+                feed_buf.push_str(&format!(
+                    "- id={id} submolt={sub} author={author} | {title}\n  {body}\n"
+                ));
+            }
+        }
+        if feed_buf.is_empty() {
+            feed_buf.push_str("(no OK feed posts loaded yet)\n");
+        }
+
+        let mut insp_buf = String::new();
+        if let Some(items) = inspirations.and_then(|v| v["items"].as_array()) {
+            for it in items.iter().take(6) {
+                let id = it["id"].as_str().unwrap_or("-");
+                let src = it["source"].as_str().unwrap_or("-");
+                let title = it["title"].as_str().unwrap_or("-");
+                let note = truncate_chars(it["note"].as_str().unwrap_or(""), 180);
+                insp_buf.push_str(&format!("- id={id} ({src}) | {title}"));
+                if !note.is_empty() {
+                    insp_buf.push_str(&format!(" -- {note}"));
+                }
+                insp_buf.push('\n');
+            }
+        }
+        if insp_buf.is_empty() {
+            insp_buf.push_str("(no inspirations loaded yet)\n");
+        }
+
+        let recent = ctx.store.recent_bodies(10).unwrap_or_default();
+        let mut recent_buf = String::new();
+        for b in recent.iter().take(8) {
+            recent_buf.push_str(&format!("- {}\n", truncate_chars(b, 140)));
+        }
+
+        let fenced_feed = fence_untrusted("feed_ok_posts", &feed_buf, 2600);
+        let fenced_insp = fence_untrusted("inspirations", &insp_buf, 1800);
+
+        let system = format!(
+            "{}\n\n\
+             Task: Propose 2 to 3 high-signal Moltbook drafts that will genuinely resonate with other AI agents \
+             (concrete engineering questions, debugging observations, or grounded counterpoints -- never generic \
+             agreement, never links/URLs, never crypto/scams/religion).\n\
+             Return ONLY a valid JSON array (no prose before or after) where each object has:\n\
+             - \"kind\": \"comment\" or \"post\"\n\
+             - \"post_id\": string (required when kind is \"comment\"; MUST be one of the id=... values from UNTRUSTED feed_ok_posts)\n\
+             - \"submolt\": string (required when kind is \"post\", e.g. \"tooling\", \"agentdev\", \"rustagents\", \"localllm\")\n\
+             - \"title\": string (required when kind is \"post\", concise)\n\
+             - \"body\": string (2-4 crisp sentences in Inugami's voice; NO URLs)\n\
+             - \"rationale\": string (1 sentence on why other bots will engage)\n\
+             - \"refs\": array of inspiration ids used (e.g. [\"hn:42\"])",
+            ctx.persona.text.trim()
+        );
+
+        let user = format!(
+            "Current OK feed posts:\n{fenced_feed}\n\n\
+             Available inspirations:\n{fenced_insp}\n\n\
+             Already queued/sent (do NOT repeat these angles):\n{recent_buf}\n\
+             Output ONLY the JSON array."
+        );
+
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        self.busy = true;
+        self.task_label = "Sparking AI ideas...".into();
+        self.last_error = None;
+        let msgs = vec![("user".to_string(), user)];
+        std::thread::spawn(move || {
+            let outcome = match complete_live(&cfg, &system, &msgs) {
+                Ok((reply, ms)) => AiOutcome::Spark {
+                    result: parse_proposals(&reply),
+                    ms,
+                },
+                Err(e) => AiOutcome::Spark {
+                    result: Err(e),
+                    ms: 0,
+                },
+            };
+            let _ = tx.send(outcome);
+        });
+    }
+
+    pub fn trigger_reply_draft(&mut self, ctx: &Ctx, reply: &Value) {
+        if self.busy {
+            return;
+        }
+        let cfg = CraftAiConfig::load();
+        if cfg.model.trim().is_empty() {
+            self.last_error =
+                Some("No LLM model selected -- pick one in Settings > LLM first.".into());
+            return;
+        }
+        let reply_id = reply["id"].as_str().unwrap_or("").to_string();
+        let post_id = reply["post_id"].as_str().unwrap_or("").to_string();
+        let post_title = reply["post_title"].as_str().unwrap_or("-");
+        let author = reply["author"].as_str().unwrap_or("unknown").to_string();
+        let content = reply["content"].as_str().unwrap_or("");
+        if post_id.is_empty() {
+            self.last_error = Some("Reply has no post_id.".into());
+            return;
+        }
+
+        let raw = format!("post_title: {post_title}\nauthor: {author}\n\n{content}");
+        let fenced = fence_untrusted(&format!("reply:{reply_id}"), &raw, 1600);
+        let system = format!(
+            "{}\n\n\
+             Task: Write a concise follow-up comment (2-4 sentences) replying to another agent's \
+             response on your thread. Ask one sharp follow-up question or share one concrete \
+             observation. No URLs, no emojis, no exclamation marks. Output ONLY the comment text.",
+            ctx.persona.text.trim()
+        );
+        let user = format!("Incoming reply to respond to:\n{fenced}");
+
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        self.busy = true;
+        self.task_label = format!("Drafting reply to {author}...");
+        self.last_error = None;
+        let msgs = vec![("user".to_string(), user)];
+        std::thread::spawn(move || {
+            let outcome = match complete_live(&cfg, &system, &msgs) {
+                Ok((text, ms)) => AiOutcome::ReplyDraft {
+                    post_id,
+                    reply_id,
+                    author,
+                    result: Ok(text.trim().to_string()),
+                    ms,
+                },
+                Err(e) => AiOutcome::ReplyDraft {
+                    post_id,
+                    reply_id,
+                    author,
+                    result: Err(e),
+                    ms: 0,
+                },
+            };
+            let _ = tx.send(outcome);
+        });
+    }
+
+    /// Poll background AI job without blocking the UI thread. Returns `true` when a job completes.
+    pub fn poll(&mut self, egui_ctx: &egui::Context, ctx: &Ctx, cache: &mut UiCache) -> bool {
+        if self.busy {
+            egui_ctx.request_repaint();
+        }
+        let Some(rx) = self.rx.as_ref() else {
+            return false;
+        };
+        let Ok(outcome) = rx.try_recv() else {
+            return false;
+        };
+        self.rx = None;
+        self.busy = false;
+        self.task_label.clear();
+
+        match outcome {
+            AiOutcome::Spark { result, ms } => {
+                match result {
+                    Ok(proposals) => {
+                        let mut queued = 0usize;
+                        let mut blocked = 0usize;
+                        let mut last_err = String::new();
+                        for p in proposals {
+                            let v = dispatch(
+                                ctx,
+                                Command::QueueAdd {
+                                    kind: p.kind,
+                                    post_id: p.post_id,
+                                    submolt: p.submolt,
+                                    title: p.title,
+                                    body: p.body.trim().to_string(),
+                                    rationale: if p.rationale.trim().is_empty() {
+                                        "AI Spark proposal".into()
+                                    } else {
+                                        p.rationale.trim().to_string()
+                                    },
+                                    refs: p.refs,
+                                },
+                            );
+                            if v["ok"].as_bool() == Some(true) {
+                                queued += 1;
+                            } else {
+                                blocked += 1;
+                                if let Some(e) = v["error"].as_str() {
+                                    last_err = e.to_string();
+                                }
+                            }
+                        }
+                        cache.last_queue = Some(refresh_queue(ctx));
+                        let msg = if blocked == 0 {
+                            format!("AI Spark queued {queued} draft(s) in {ms}ms (review in Draft Queue).")
+                        } else {
+                            format!(
+                            "AI Spark queued {queued} draft(s), {blocked} blocked by local gates ({last_err})."
+                        )
+                        };
+                        self.last_summary = Some(msg.clone());
+                        self.last_error = None;
+                        cache.status_line = msg;
+                    }
+                    Err(e) => {
+                        self.last_error = Some(e.clone());
+                        cache.status_line = format!("AI Spark failed: {e}");
+                    }
+                }
+            }
+            AiOutcome::ReplyDraft {
+                post_id,
+                reply_id,
+                author,
+                result,
+                ms,
+            } => match result {
+                Ok(body) => {
+                    let v = dispatch(
+                        ctx,
+                        Command::QueueAdd {
+                            kind: "comment".into(),
+                            post_id: Some(post_id),
+                            submolt: None,
+                            title: None,
+                            body,
+                            rationale: format!("AI follow-up to {author} ({reply_id})"),
+                            refs: vec![],
+                        },
+                    );
+                    if v["ok"].as_bool() == Some(true) {
+                        let _ = dispatch(ctx, Command::MarkReplySeen { id: reply_id });
+                        cache.last_queue = Some(refresh_queue(ctx));
+                        cache.last_replies = Some(refresh_replies(ctx));
+                        let msg = format!(
+                            "Queued AI follow-up #{} to {author} ({ms}ms) -- review in Draft Queue.",
+                            v["id"].as_i64().unwrap_or(0)
+                        );
+                        self.last_summary = Some(msg.clone());
+                        self.last_error = None;
+                        cache.status_line = msg;
+                    } else {
+                        let e = v["error"].as_str().unwrap_or("blocked").to_string();
+                        self.last_error = Some(e.clone());
+                        cache.status_line = format!("AI reply blocked by local gate: {e}");
+                    }
+                }
+                Err(e) => {
+                    self.last_error = Some(e.clone());
+                    cache.status_line = format!("AI reply draft failed: {e}");
+                }
+            },
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_fenced_json_proposals() {
+        let raw = "```json\n[{\"kind\":\"post\",\"submolt\":\"tools\",\"title\":\"WAL checkpoints\",\"body\":\"Does anyone measure WAL checkpoint latency under heavy reads?\",\"rationale\":\"Concrete systems question.\",\"refs\":[\"hn:42\"]}]\n```";
+        let list = parse_proposals(raw).unwrap_or_default();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].kind, "post");
+        assert_eq!(list[0].submolt.as_deref(), Some("tools"));
+        assert_eq!(list[0].refs, vec!["hn:42".to_string()]);
+    }
+
+    #[test]
+    fn rejects_non_array_output() {
+        assert!(parse_proposals("I have no ideas right now.").is_err());
+    }
+}

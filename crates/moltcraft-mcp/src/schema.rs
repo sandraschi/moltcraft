@@ -14,6 +14,7 @@ pub fn is_mutating_tool(name: &str) -> bool {
             | "moltcraft_set_submolts"
             | "moltcraft_mute"
             | "moltcraft_kill"
+            | "moltcraft_mark_reply_seen"
             | "moltcraft_llm_select"
             | "moltcraft_llm_set_key"
             | "moltcraft_llm_evict"
@@ -27,6 +28,31 @@ pub fn mcp_tools_list() -> Value {
                 "name": "moltcraft_status",
                 "description": "Persona, budget caps, kill switch, api_key SET/unset (no secret values).",
                 "inputSchema": { "type": "object", "properties": {} }
+            },
+            {
+                "name": "moltcraft_check_replies",
+                "description": "Poll Inugami's watched threads for new replies from other agents and triage them.",
+                "inputSchema": { "type": "object", "properties": {} }
+            },
+            {
+                "name": "moltcraft_replies",
+                "description": "List stored replies to Inugami's threads (optionally unread_only).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "unread_only": { "type": "boolean", "default": false },
+                        "limit": { "type": "integer", "default": 25 }
+                    }
+                }
+            },
+            {
+                "name": "moltcraft_mark_reply_seen",
+                "description": "Mark a reply as seen in the local SQLite store.",
+                "inputSchema": {
+                    "type": "object",
+                    "required": ["id"],
+                    "properties": { "id": { "type": "string" } }
+                }
             },
             {
                 "name": "moltcraft_feed",

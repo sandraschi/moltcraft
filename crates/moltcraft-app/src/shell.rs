@@ -6,6 +6,7 @@ use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke, Stroke
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Feed,
+    Replies,
     Budget,
     Queue,
     Inspirations,
@@ -15,6 +16,7 @@ pub enum Page {
 impl Page {
     pub const ALL: &[Page] = &[
         Page::Feed,
+        Page::Replies,
         Page::Budget,
         Page::Queue,
         Page::Inspirations,
@@ -25,6 +27,8 @@ impl Page {
         match (self, locale) {
             (Page::Feed, AppLocale::English) => "Feed triage",
             (Page::Feed, AppLocale::Deutsch) => "Feed-Triage",
+            (Page::Replies, AppLocale::English) => "Replies inbox",
+            (Page::Replies, AppLocale::Deutsch) => "Antworten",
             (Page::Budget, AppLocale::English) => "Budget board",
             (Page::Budget, AppLocale::Deutsch) => "Budget-Tafel",
             (Page::Queue, AppLocale::English) => "Draft queue",
@@ -83,6 +87,9 @@ impl AppLocale {
 #[derive(Default)]
 pub struct MenuActions {
     pub refresh_feed: bool,
+    pub check_replies: bool,
+    pub spark_ai: bool,
+    pub toggle_heartbeat: bool,
     pub demo_inspire: bool,
     pub show_budget: bool,
     pub reset_demo: bool,
@@ -107,7 +114,10 @@ pub struct SidebarSummary<'a> {
     pub persona: &'a str,
     pub demo: bool,
     pub killed: bool,
+    pub ai_busy: bool,
+    pub heartbeat_on: bool,
     pub ok_posts: usize,
+    pub unread_replies: usize,
     pub pending_drafts: usize,
     pub inspirations: usize,
 }
@@ -311,8 +321,21 @@ pub fn menu_bar(
             }
         });
         ui.menu_button("Commands", |ui| {
-            if ui.button("Refresh feed").clicked() {
+            if ui.button("Refresh feed  (F5)").clicked() {
                 actions.refresh_feed = true;
+                ui.close();
+            }
+            if ui.button("Check replies to Inugami").clicked() {
+                actions.check_replies = true;
+                ui.close();
+            }
+            if ui.button("Spark AI draft ideas").clicked() {
+                actions.spark_ai = true;
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("Toggle 30-min heartbeat").clicked() {
+                actions.toggle_heartbeat = true;
                 ui.close();
             }
             if ui.button("Load inspirations").clicked() {
@@ -497,6 +520,9 @@ pub fn sidebar(
             Page::Feed if summary.ok_posts > 0 => {
                 Some((summary.ok_posts.to_string(), palette.accent_ok))
             }
+            Page::Replies if summary.unread_replies > 0 => {
+                Some((summary.unread_replies.to_string(), palette.accent_warn))
+            }
             Page::Queue if summary.pending_drafts > 0 => {
                 Some((summary.pending_drafts.to_string(), palette.accent_a))
             }
@@ -587,6 +613,43 @@ pub fn sidebar(
         .clicked()
     {
         actions.refresh_feed = true;
+    }
+    ui.add_space(4.0);
+    if ui
+        .add_sized(
+            [ui.available_width(), 28.0],
+            egui::Button::new("Check replies"),
+        )
+        .clicked()
+    {
+        actions.check_replies = true;
+    }
+    ui.add_space(4.0);
+    let spark_label = if summary.ai_busy {
+        "AI working..."
+    } else {
+        "Spark AI ideas"
+    };
+    if ui
+        .add_enabled(
+            !summary.ai_busy && !summary.killed,
+            egui::Button::new(spark_label).min_size(egui::vec2(ui.available_width(), 28.0)),
+        )
+        .clicked()
+    {
+        actions.spark_ai = true;
+    }
+    ui.add_space(4.0);
+    let hb_label = if summary.heartbeat_on {
+        "Heartbeat: ON (30m)"
+    } else {
+        "Heartbeat: off"
+    };
+    if ui
+        .add_sized([ui.available_width(), 28.0], egui::Button::new(hb_label))
+        .clicked()
+    {
+        actions.toggle_heartbeat = true;
     }
     ui.add_space(4.0);
     let kill_label = if summary.killed {

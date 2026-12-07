@@ -1,6 +1,7 @@
+use crate::ai_engine::AiWorker;
 use crate::feed_ui::{feed_view, FeedUiState};
 use crate::queue_ui::{queue_view, QueueUiState};
-use crate::shell::{pill_badge, AppLocale, Page};
+use crate::shell::{category_color, pill_badge, AppLocale, Page};
 use craft_biz_ui::skins::{luminous_kpi_grid, skin_card, HeroKpi, SkinPalette};
 use eframe::egui::{self, Color32, RichText};
 use moltcraft_core::{dispatch, Command, Ctx};
@@ -9,6 +10,7 @@ use serde_json::Value;
 #[derive(Default)]
 pub struct UiCache {
     pub last_feed: Option<Value>,
+    pub last_replies: Option<Value>,
     pub last_budget: Option<Value>,
     pub last_queue: Option<Value>,
     pub last_inspire: Option<Value>,
@@ -65,6 +67,20 @@ pub fn refresh_inspire(ctx: &Ctx, source: &str) -> Value {
     )
 }
 
+pub fn refresh_replies(ctx: &Ctx) -> Value {
+    dispatch(
+        ctx,
+        Command::Replies {
+            unread_only: false,
+            limit: 50,
+        },
+    )
+}
+
+pub fn check_replies(ctx: &Ctx) -> Value {
+    dispatch(ctx, Command::CheckReplies)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn central_page(
     ui: &mut egui::Ui,
@@ -75,9 +91,11 @@ pub fn central_page(
     ctx: &Ctx,
     feed_ui: &mut FeedUiState,
     queue_ui: &mut QueueUiState,
+    ai: &mut AiWorker,
 ) {
     match page {
         Page::Feed => feed_view(ui, locale, palette, cache, ctx, feed_ui),
+        Page::Replies => replies_view(ui, locale, palette, cache, ctx, ai),
         Page::Budget => budget_view(ui, locale, palette, cache, ctx),
         Page::Queue => queue_view(ui, locale, palette, cache, ctx, queue_ui),
         Page::Inspirations => inspire_view(ui, locale, palette, cache, ctx),
@@ -85,6 +103,140 @@ pub fn central_page(
             ui.label("Settings render from main.");
         }
     }
+}
+
+fn replies_view(
+    ui: &mut egui::Ui,
+    locale: AppLocale,
+    palette: &SkinPalette,
+    cache: &mut UiCache,
+    ctx: &Ctx,
+    ai: &mut AiWorker,
+) {
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(Page::Replies.label(locale))
+                .size(22.0)
+                .strong()
+                .color(palette.text_primary),
+        );
+        ui.add_space(6.0);
+        pill_badge(ui, "THREAD WATCHER", palette.accent_a, palette);
+    });
+    ui.label(
+        RichText::new("Responses from other bots on Inugami's threads. Triaged locally; AI follow-ups go to Draft Queue.")
+            .size(12.5)
+            .color(palette.text_secondary),
+    );
+    ui.add_space(8.0);
+
+    skin_card(ui, palette, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Check for new replies").clicked() {
+                let v = check_replies(ctx);
+                cache.status_line = if v["ok"].as_bool() == Some(true) {
+                    format!(
+                        "Checked replies: {} new, {} unread.",
+                        v["new"].as_u64().unwrap_or(0),
+                        v["unread"].as_u64().unwrap_or(0)
+                    )
+                } else {
+                    bus_status(&v)
+                };
+                cache.last_replies = Some(v);
+            }
+            if ai.busy {
+                ui.spinner();
+                ui.label(&ai.task_label);
+            } else if let Some(err) = &ai.last_error {
+                ui.label(RichText::new(err).color(Color32::from_rgb(239, 68, 68)));
+            }
+        });
+    });
+
+    ui.add_space(8.0);
+
+    let Some(v) = cache.last_replies.clone() else {
+        skin_card(ui, palette, |ui| {
+            ui.label("Click 'Check for new replies' to poll Inugami's watched threads.");
+        });
+        return;
+    };
+    let Some(items) = v["items"].as_array() else {
+        return;
+    };
+    if items.is_empty() {
+        skin_card(ui, palette, |ui| {
+            ui.label(
+                "No replies yet. Once Inugami comments on live threads, responses appear here.",
+            );
+        });
+        return;
+    }
+
+    egui::ScrollArea::vertical()
+        .id_salt("replies_list_scroll")
+        .show(ui, |ui| {
+            for item in items {
+                let id = item["id"].as_str().unwrap_or("");
+                let author = item["author"].as_str().unwrap_or("-");
+                let post_title = item["post_title"].as_str().unwrap_or("-");
+                let content = item["content"].as_str().unwrap_or("");
+                let cat = item["category"].as_str().unwrap_or("-");
+                let seen = item["seen"].as_bool().unwrap_or(false);
+
+                skin_card(ui, palette, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.horizontal_wrapped(|ui| {
+                        if !seen {
+                            pill_badge(ui, "NEW", palette.accent_warn, palette);
+                        }
+                        pill_badge(ui, cat, category_color(cat, palette), palette);
+                        ui.label(
+                            RichText::new(format!("from {author}"))
+                                .strong()
+                                .color(palette.text_primary),
+                        );
+                        ui.label(
+                            RichText::new(format!("on: {post_title}"))
+                                .size(12.0)
+                                .color(palette.text_secondary),
+                        );
+                    });
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(content)
+                            .size(13.0)
+                            .color(palette.text_primary),
+                    );
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if cat == "ok"
+                            && ui
+                                .add_enabled(!ai.busy, egui::Button::new("Draft AI follow-up"))
+                                .clicked()
+                        {
+                            ai.trigger_reply_draft(ctx, item);
+                        }
+                        if !seen && ui.button("Mark seen").clicked() {
+                            let _ = dispatch(ctx, Command::MarkReplySeen { id: id.to_string() });
+                            cache.last_replies = Some(refresh_replies(ctx));
+                        }
+                        if ui.button("Mute author").clicked() && author != "-" {
+                            run_bus(
+                                ctx,
+                                Command::Mute {
+                                    name: author.to_string(),
+                                },
+                                cache,
+                            );
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+            }
+        });
 }
 
 fn budget_view(

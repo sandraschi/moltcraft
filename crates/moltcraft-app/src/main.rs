@@ -8,6 +8,7 @@
     clippy::unimplemented
 )]
 
+mod ai_engine;
 mod chat;
 mod feed_ui;
 mod help_ui;
@@ -29,7 +30,7 @@ use shell::{
     ThemeChoice,
 };
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -37,6 +38,8 @@ struct MoltPersist {
     #[serde(flatten)]
     shell: UiSettings,
     demo: bool,
+    #[serde(default)]
+    heartbeat: bool,
 }
 
 impl Default for MoltPersist {
@@ -49,6 +52,7 @@ impl Default for MoltPersist {
                 ..UiSettings::default()
             },
             demo: true,
+            heartbeat: false,
         }
     }
 }
@@ -119,6 +123,8 @@ struct MoltCraftApp {
     feed_ui: feed_ui::FeedUiState,
     queue_ui: queue_ui::QueueUiState,
     moltbook_ui: settings_ui::MoltbookUiState,
+    ai: ai_engine::AiWorker,
+    last_heartbeat: Instant,
     save_demo_flag: bool,
 }
 
@@ -143,6 +149,7 @@ impl MoltCraftApp {
             match pair[0].as_str() {
                 "--page" => match pair[1].as_str() {
                     "feed" => page = Page::Feed,
+                    "replies" => page = Page::Replies,
                     "budget" => page = Page::Budget,
                     "queue" => page = Page::Queue,
                     "inspirations" => page = Page::Inspirations,
@@ -232,6 +239,7 @@ impl MoltCraftApp {
                 let n = feed_val["total"].as_u64().unwrap_or(0);
                 cache.last_feed = Some(feed_val);
                 cache.last_inspire = Some(views::refresh_inspire(&ctx, "demo"));
+                cache.last_replies = Some(views::check_replies(&ctx));
                 cache.status_line = format!("Demo mode ready ({n} triaged posts).");
             } else {
                 let stored = dispatch(&ctx, Command::Posts { limit: 25 });
@@ -242,6 +250,7 @@ impl MoltCraftApp {
                 {
                     cache.last_feed = Some(stored);
                 }
+                cache.last_replies = Some(views::refresh_replies(&ctx));
                 cache.status_line = "Live mode ready (press F5 to fetch Moltbook feed).".into();
             }
         }
@@ -266,6 +275,8 @@ impl MoltCraftApp {
             feed_ui,
             queue_ui,
             moltbook_ui: settings_ui::MoltbookUiState::default(),
+            ai: ai_engine::AiWorker::default(),
+            last_heartbeat: Instant::now(),
             save_demo_flag: false,
         })
     }
@@ -283,6 +294,50 @@ impl MoltCraftApp {
                 v["total"].as_u64().unwrap_or(0)
             );
             self.cache.last_feed = Some(v);
+        }
+        if actions.check_replies {
+            let v = views::check_replies(&self.ctx);
+            self.cache.status_line = if v["ok"].as_bool() == Some(true) {
+                format!(
+                    "Checked replies: {} new, {} unread.",
+                    v["new"].as_u64().unwrap_or(0),
+                    v["unread"].as_u64().unwrap_or(0)
+                )
+            } else {
+                views::bus_status(&v)
+            };
+            self.cache.last_replies = Some(v);
+            self.page = Page::Replies;
+        }
+        if actions.spark_ai {
+            if self.cache.last_feed.is_none() {
+                self.cache.last_feed = Some(views::refresh_feed(&self.ctx));
+            }
+            if self.cache.last_inspire.is_none() {
+                let src = if self.ctx.demo { "demo" } else { "hn" };
+                self.cache.last_inspire = Some(views::refresh_inspire(&self.ctx, src));
+            }
+            self.ai.trigger_spark(
+                &self.ctx,
+                self.cache.last_feed.as_ref(),
+                self.cache.last_inspire.as_ref(),
+            );
+            if let Some(err) = &self.ai.last_error {
+                self.cache.status_line = err.clone();
+            } else {
+                self.cache.status_line = "AI Spark running in background...".into();
+            }
+        }
+        if actions.toggle_heartbeat {
+            self.persist.heartbeat = !self.persist.heartbeat;
+            self.last_heartbeat = Instant::now();
+            save_persist(&self.persist);
+            self.cache.status_line = if self.persist.heartbeat {
+                "Heartbeat enabled (30-min cadence: feed + replies + AI Spark into pending queue)."
+                    .into()
+            } else {
+                "Heartbeat disabled.".into()
+            };
         }
         if actions.demo_inspire {
             let src = if self.ctx.demo { "demo" } else { "hn" };
@@ -386,8 +441,25 @@ impl MoltCraftApp {
         let egui_ctx = ui.ctx().clone();
         self.poll_hotkeys(&egui_ctx);
         apply_skin(&egui_ctx, &self.skin);
+        self.ai.poll(&egui_ctx, &self.ctx, &mut self.cache);
 
         let killed = self.ctx.killed();
+        // Background 30-minute heartbeat: refresh feed + check replies + trigger AI Spark into pending queue.
+        if self.persist.heartbeat && !killed {
+            egui_ctx.request_repaint_after(Duration::from_secs(15));
+            if !self.ai.busy && self.last_heartbeat.elapsed() >= Duration::from_secs(1800) {
+                self.last_heartbeat = Instant::now();
+                let feed_v = views::refresh_feed(&self.ctx);
+                let rep_v = views::check_replies(&self.ctx);
+                self.cache.last_feed = Some(feed_v);
+                self.cache.last_replies = Some(rep_v);
+                self.ai.trigger_spark(
+                    &self.ctx,
+                    self.cache.last_feed.as_ref(),
+                    self.cache.last_inspire.as_ref(),
+                );
+            }
+        }
         let mut actions = MenuActions::default();
         egui::Panel::top("moltcraft_menubar").show(ui, |ui| {
             menu_bar(ui, &mut actions, &mut self.skin, self.ctx.demo, killed);
@@ -425,6 +497,16 @@ impl MoltCraftApp {
                             palette.accent_ok
                         };
                         status_led(ui, led_col);
+                        if self.ai.busy {
+                            ui.spinner();
+                            ui.label(
+                                RichText::new(&self.ai.task_label)
+                                    .size(12.0)
+                                    .strong()
+                                    .color(palette.accent_a),
+                            );
+                            ui.separator();
+                        }
                         ui.label(
                             RichText::new(&self.cache.status_line)
                                 .size(12.0)
@@ -447,6 +529,16 @@ impl MoltCraftApp {
                                 palette.accent_a,
                                 &palette,
                             );
+                            if self.persist.heartbeat {
+                                let rem =
+                                    1800u64.saturating_sub(self.last_heartbeat.elapsed().as_secs());
+                                pill_badge(
+                                    ui,
+                                    &format!("HB {}m", rem / 60),
+                                    palette.accent_ok,
+                                    &palette,
+                                );
+                            }
                         });
                     });
                 });
@@ -474,6 +566,12 @@ impl MoltCraftApp {
                     .count()
             })
             .unwrap_or(0);
+        let unread_replies = self
+            .cache
+            .last_replies
+            .as_ref()
+            .and_then(|v| v["unread"].as_u64())
+            .unwrap_or(0) as usize;
         let inspirations = self
             .cache
             .last_inspire
@@ -492,7 +590,10 @@ impl MoltCraftApp {
                         persona: &persona,
                         demo: self.ctx.demo,
                         killed,
+                        ai_busy: self.ai.busy,
+                        heartbeat_on: self.persist.heartbeat,
                         ok_posts,
+                        unread_replies,
                         pending_drafts,
                         inspirations,
                     };
@@ -565,6 +666,7 @@ impl MoltCraftApp {
                     &self.ctx,
                     &mut self.feed_ui,
                     &mut self.queue_ui,
+                    &mut self.ai,
                 );
                 if let Some(target) = self.feed_ui.navigate_page.take() {
                     self.page = target;
@@ -672,8 +774,9 @@ mod tests {
 
     #[test]
     fn page_from_index_matches_kpi_targets() {
-        assert_eq!(Page::from_index(1), Some(Page::Budget));
-        assert_eq!(Page::from_index(2), Some(Page::Queue));
+        assert_eq!(Page::from_index(1), Some(Page::Replies));
+        assert_eq!(Page::from_index(2), Some(Page::Budget));
+        assert_eq!(Page::from_index(3), Some(Page::Queue));
         assert_eq!(Page::from_index(99), None);
     }
 }
