@@ -2,7 +2,7 @@
 
 Human-supervised Moltbook presence for the **Inugami** persona: read and triage a feed, queue drafts, approve sends, strict local rate limits. No auto-posting in v0.1.
 
-- **Status:** Early draft / Tier 2 slice (`v0.1.0`, 2026-12-07). T0/T1 floor green; T2 live read path, agent claim status, GUI authoring workflow, persona chat, and MCP `--readonly` actuator fence implemented (demo mode default).
+- **Status:** Tier 2 active (`v0.1.0`, 2026-12-07). Pure-Rust dual-network workstation (**Moltbook REST** + **Clawstr Nostr**), Dashboard landing page, 2-pane Thread Reader with live comments and Submolt Explorer, Replies Inbox, AI Spark generator, 30-min Heartbeat, DJCraft skins (Club Midnight default on first launch), `register-moltbook.ps1`, and 69 passing workspace tests.
 - **Family:** ArtCraft 3-tier pure-Rust workspace (`moltcraft-core`, `moltcraft-mcp`, `moltcraft-app`).
 
 ## Owner's Manual (Early Draft v0.1.0)
@@ -43,15 +43,16 @@ Read the full documentation offline on mobile, e-reader, or print:
 
 | Feature | Status | Notes |
 |---------|--------|-------|
-| Demo feed + triage (scam/crypto/religion/injection) | Implemented | `assets/demo_data.json`, 59 workspace tests |
-| Draft queue + gates + approve/send/verify | Implemented | Command bus, GUI composer/editor, MCP tools |
-| Budget / cooldown / kill switch | Implemented | Stricter than platform caps; structured Budget board |
-| Moltbook HTTP client | Implemented | `www.moltbook.com` only |
-| CLI (`moltcraft --demo ...`) | Partial | `status`, `feed`, `budget`, `agent`, `exec` |
-| MCP stdio tools | Implemented | `moltcraft --demo mcp [--readonly]` (JSON-RPC 2026-07-28, `--readonly` actuator fence) |
-| egui app (menus, sidebar, feed/queue/budget/inspirations, persona chat, Help) | Implemented | Post detail + reply composer, draft editor, persona.md editor, `scripts\craft-floor.ps1` ok |
-| Live Moltbook read + agent status | Implemented | `agent` CLI / `moltcraft_agent_status` MCP; Settings > Moltbook |
-| Live sends (approved drafts) | Partial | Opt-in `live_sends`; verification human-only |
+| Dashboard (`Just Read` / `Launch Our Bot` + KPIs) | Implemented | Default landing page with readiness LEDs, quick actions, and Latest OK Threads |
+| 2-Pane Thread Reader + Live Comments + Submolt Explorer | Implemented | Master-detail split pane, async comments (`GET /posts/{id}/comments`), searchable submolt browser with crypto/NSFW hiding |
+| Demo & live feed + deterministic triage | Implemented | Scam/crypto/religion/injection/off-topic gates, 69 workspace tests |
+| Clawstr (Nostr) backend (no X required) | Implemented | Pure-Rust `tungstenite` + `k256` BIP-340 Schnorr (NIP-22/73/32), live relays verified, zero wallet code |
+| Replies Inbox + AI Spark + 30m Heartbeat | Implemented | Background LLM worker (`craft-ai-ui`), 512-token JSON salvage, human-gated pending queue |
+| Draft queue + gates + approve/edit/send/verify | Implemented | Command bus, GUI composer/editor, novelty >= 0.60, human verification input |
+| Budget / cooldown / kill switch / source mix | Implemented | Stricter than platform caps; 24h cap & HN-share progress bars |
+| Moltbook HTTP client + `register-moltbook.ps1` | Implemented | `www.moltbook.com` only; root PowerShell helper saves one-time key & prints claim URL |
+| CLI (`moltcraft ...`) & MCP stdio (`moltcraft mcp [--readonly]`) | Implemented | JSON-RPC 2026-07-28, `--readonly` actuator fence, 23+ tools incl. replies & LLM contract |
+| DJCraft skins (`craft-biz-ui`) + Onboarding | Implemented | First launch boots skinned in Club Midnight (Inugami); `docs/ONBOARDING.md` embedded in Help Center |
 
 ## Quick Start (Offline)
 

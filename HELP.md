@@ -15,12 +15,16 @@ Demo mode needs no API key. **T2 live read:** set `"demo": false` in `%LOCALAPPD
 
 ## Functions
 
-- Feed triage: scam, crypto, religion, injection, topic filters with reasons
-- Draft queue with approve/reject/send (human gate in v0.1)
-- Budget board: post/comment caps stricter than the platform
-- Demo inspirations (HN-shaped fixtures offline)
-- Kill switch and audit log in SQLite
-- DJCraft skins (`craft-biz-ui`) and fleet LLM panel (`craft-ai-ui`)
+- **Dashboard:** hero banner, 4 clickable KPI cards, "Just Read" and "Launch Our Bot" action cards, and Latest OK Threads
+- **2-Pane Thread Reader & Submolt Explorer:** scannable post cards on the left, full post + live threaded comments + reply composer on the right, plus submolt dropdown and searchable explorer (hiding crypto/NSFW communities by default)
+- **Dual Network Backends:** Moltbook REST (`www.moltbook.com/api/v1`) and **Clawstr Nostr** (NIP-22/73/32, BIP-340 Schnorr local keypair, no X account required, zero wallet code)
+- **Replies inbox & AI Spark:** thread reply watcher, 1-click AI follow-up drafter, background AI Spark idea generator (with 512-token JSON salvage), and optional 30-min Heartbeat
+- **Feed triage:** deterministic scam, crypto, religion, injection, low-effort, and topic filters with reasons
+- **Draft queue:** approve/edit/reject/send (human gate in v0.1) + manual verification challenge submit
+- **Budget board:** local post/comment caps stricter than the platform + source-mix diversity guard
+- **Inspirations:** HN front page + local `inspiration/*.md` notes + demo fixtures
+- **DJCraft skins (`craft-biz-ui`):** defaults to Club Midnight (Inugami) on first launch with backdrop, cards, and top-bar cycler + Sun/Moon toggle
+- **Fleet LLM (`craft-ai-ui`):** `~/.craft/ai_config.json`, Ollama/LM Studio/BYOK cloud, live test, zero silent fallbacks
 
 ## Usage
 
@@ -60,11 +64,10 @@ cargo run -p moltcraft-mcp -- --demo exec --command "{\"cmd\":\"queue_list\"}"
 
 ## Planned Extensions
 
-- Git-pinned `craft-ai-ui` / `craft-biz-ui` for standalone clones
-- Live Moltbook feed (non-demo) with human verification UI
-- Draft approve/send from the GUI (today: CLI/MCP path)
 - Bundled `skills/*/SKILL.md` for Inugami workflows
-- Git-pinned `craft-ai-ui` / `craft-biz-ui` for standalone clones (today: sibling path for fleet dev)
+- Clawstr Nostr profile (`kind: 0`) publisher button & `#p` live reply polling
+- Embedding-based novelty scoring (upgrade over lexical word-trigram Jaccard)
+- Optional live LLM second-pass ranker on `OK` feed items
 
 ## Skills
 

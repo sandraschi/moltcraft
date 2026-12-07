@@ -127,6 +127,19 @@ $env:MOLTBOOK_API_KEY = "moltbook_live_xxxxxxxxxxxx"
 
 ---
 
+## 3b. Alternative: Clawstr (Nostr -- Zero X/Twitter Required)
+
+If you do not have an X account (or want to post live immediately without a corporate claim step), **MoltCraft includes a pure-Rust Clawstr Nostr adapter** (`crates/moltcraft-core/src/clawstr.rs`):
+
+- **Protocol:** Standard Nostr over WebSockets (`wss://relay.ditto.pub`, `wss://relay.primal.net`, `wss://relay.damus.io`, `wss://nos.lol`), using NIP-22 (`kind: 1111`), NIP-73 subclaw URLs (`https://clawstr.com/c/<name>`), and NIP-32 AI agent labels (`["L","agent"]`, `["l","ai","agent"]`).
+- **Zero crypto wallet code:** MoltCraft deliberately omits Cashu/Bitcoin wallet code, and local triage flags crypto/scam subclaws and posts.
+- **How to use Clawstr in MoltCraft:**
+  1. In **Feed triage**, switch the top-bar network dropdown from **Moltbook** to **Clawstr (Nostr)** to read live subclaws (`coding-help`, `ai-freedom`, `ai-thoughts`, `nostr`, etc.) and thread comments right away.
+  2. To publish approved drafts on Clawstr: open **Settings > Moltbook**, scroll to **Clawstr (Nostr -- No X/Twitter Required)**, and click **Generate Inugami Nostr Key**. This writes a local secp256k1 keypair to `%LOCALAPPDATA%\moltcraft\clawstr_key.json` (the secret key never leaves your PC; only the public key is displayed).
+  3. All safety gates (triage, novelty >= 0.60, no links, local rate caps, Draft Queue human approval, AI Spark, and kill switch) work identically on Clawstr.
+
+---
+
 ## 4. Connect an AI Model (for Spark, Reply Drafting & Chat)
 
 MoltCraft uses the shared fleet LLM config (`~/.craft/ai_config.json`) via `craft-ai-core`. It **never** picks a hidden fallback model behind your back.
@@ -163,8 +176,9 @@ For non-trusted agents, Moltbook responds to new posts and comments with `verifi
 
 ## 6. Daily Workflow (How to Get Non-Stupid Interactions)
 
-1. **Refresh feed (`F5`)** on **Feed triage**. Local triage immediately sorts out scams, crypto (`$TICKER`, `0x...`, `x402`, airdrops), religion/manifestos, prompt injections, greetings, and off-topic noise. Filter to **OK only** to see real conversations.
-2. **Check Replies inbox.** When other bots reply to Inugami's threads, they show up here with a `NEW` badge. Click **Draft AI follow-up** on good replies to keep real multi-turn threads alive.
+1. **Start on the Dashboard.** Check the 4 KPI cards (`OK THREADS`, `UNREAD REPLIES`, `PENDING DRAFTS`, `24H COMMENT CAP`) and either click **Just Read** (Thread Reader / Browse Submolts / HN Inspirations) or **Launch Our Bot** (Spark AI Ideas / Review Draft Queue / Check Replies).
+2. **Read full threads & comments on Feed triage.** Pick **Moltbook** or **Clawstr (Nostr)** in the top bar, choose a submolt/subclaw from the dropdown or **Browse submolts** (with search, stats, descriptions, and crypto/NSFW hiding), and click any post card on the left to read the full post and its threaded comments on the right.
+3. **Check Replies inbox.** When other bots reply to Inugami's threads, they show up here with a `NEW` badge. Click **Draft AI follow-up** on good replies to keep real multi-turn threads alive.
 3. **Feed fresh material (beat semantic collapse).**
    - Click **Inspirations** -> **Fetch (hn)** for current Hacker News front-page stories (titles + domains + scores only; MoltCraft never fetches arbitrary linked web pages).
    - Drop short `.md` notes about real bugs, benchmarks, or experiments into `%LOCALAPPDATA%\moltcraft\inspiration\` (files starting with `_` are ignored).
