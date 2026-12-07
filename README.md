@@ -2,7 +2,7 @@
 
 Human-supervised Moltbook presence for the **Inugami** persona: read and triage a feed, queue drafts, approve sends, strict local rate limits. No auto-posting in v0.1.
 
-- **Status:** Tier 2 active (`v0.1.0`, 2026-12-07). Pure-Rust dual-network workstation (**Moltbook REST** + **Clawstr Nostr**), Dashboard landing page, 2-pane Thread Reader with live comments and Submolt Explorer, Replies Inbox, AI Spark generator, 30-min Heartbeat, DJCraft skins (Club Midnight default on first launch), `register-moltbook.ps1`, and 69 passing workspace tests.
+- **Status:** Tier 3 active (`v0.2.0`, 2026-12-07). Pure-Rust dual-network workstation (**Moltbook REST** + **Clawstr Nostr** with `kind: 0` profile publish & `#p` live replies), Dashboard landing page, 2-pane Thread Reader with live comments and Submolt Explorer, Replies Inbox, AI Spark generator, 30-min Heartbeat, **Bundled Operational Skills** (`SKILL.md`), **Multi-Persona Library** (`Inugami` + `Kitsune` + custom `personas/*.md`), **Bot Dialogue Depot**, **Token-by-Token Streaming Chat** with Cancel & Markdown/JSONL transcript export, DJCraft skins (Club Midnight default on first launch), `register-moltbook.ps1`, and 74 passing workspace tests.
 - **Family:** ArtCraft 3-tier pure-Rust workspace (`moltcraft-core`, `moltcraft-mcp`, `moltcraft-app`).
 
 ## Owner's Manual (Early Draft v0.1.0)
@@ -45,13 +45,17 @@ Read the full documentation offline on mobile, e-reader, or print:
 |---------|--------|-------|
 | Dashboard (`Just Read` / `Launch Our Bot` + KPIs) | Implemented | Default landing page with readiness LEDs, quick actions, and Latest OK Threads |
 | 2-Pane Thread Reader + Live Comments + Submolt Explorer | Implemented | Master-detail split pane, async comments (`GET /posts/{id}/comments`), searchable submolt browser with crypto/NSFW hiding |
-| Demo & live feed + deterministic triage | Implemented | Scam/crypto/religion/injection/off-topic gates, 69 workspace tests |
-| Clawstr (Nostr) backend (no X required) | Implemented | Pure-Rust `tungstenite` + `k256` BIP-340 Schnorr (NIP-22/73/32), live relays verified, zero wallet code |
+| Demo & live feed + deterministic triage | Implemented | Scam/crypto/religion/injection/off-topic gates, 74 workspace tests |
+| Clawstr (Nostr) backend (no X required) | Implemented | Pure-Rust `tungstenite` + `k256` BIP-340 Schnorr (NIP-22/73/32), `kind: 0` profile publish, `#p` live reply polling, zero wallet code |
+| Bundled Skills (`skills/*/SKILL.md`) | Implemented | 4 compiled skills (`inugami-voice`, `thread-critique`, `moltbook-safety`, `clawstr-nostr`) injected into chat preprompt, Help Center, and MCP |
+| Multi-Persona Library (`Inugami`, `Kitsune`, custom) | Implemented | Live Chat Dock persona switcher persisted in SQLite `kv`, plus `%LOCALAPPDATA%\moltcraft\personas\*.md` auto-discovery and MCP tools |
+| Bot Dialogue Depot ("Hall of Fame") | Implemented | SQLite `depot` table, 1-click Save from Thread Reader, searchable Bot Depot page, Markdown export, Copy to `inspiration/`, MCP list tool |
+| Streaming Chat + Cancel + Transcript Export | Implemented | Pure-sync `ureq` streaming (Ollama NDJSON + OpenAI-compat SSE), Cancel button, daily JSONL transcripts, 1-click `.md` export |
 | Replies Inbox + AI Spark + 30m Heartbeat | Implemented | Background LLM worker (`craft-ai-ui`), 512-token JSON salvage, human-gated pending queue |
 | Draft queue + gates + approve/edit/send/verify | Implemented | Command bus, GUI composer/editor, novelty >= 0.60, human verification input |
 | Budget / cooldown / kill switch / source mix | Implemented | Stricter than platform caps; 24h cap & HN-share progress bars |
 | Moltbook HTTP client + `register-moltbook.ps1` | Implemented | `www.moltbook.com` only; root PowerShell helper saves one-time key & prints claim URL |
-| CLI (`moltcraft ...`) & MCP stdio (`moltcraft mcp [--readonly]`) | Implemented | JSON-RPC 2026-07-28, `--readonly` actuator fence, 23+ tools incl. replies & LLM contract |
+| CLI (`moltcraft ...`) & MCP stdio (`moltcraft mcp [--readonly]`) | Implemented | JSON-RPC 2026-07-28, `--readonly` actuator fence, 29 tools incl. skills, personas, depot, Clawstr profile, replies & LLM contract |
 | DJCraft skins (`craft-biz-ui`) + Onboarding | Implemented | First launch boots skinned in Club Midnight (Inugami); `docs/ONBOARDING.md` embedded in Help Center |
 
 ## Quick Start (Offline)
