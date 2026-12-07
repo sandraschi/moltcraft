@@ -21,6 +21,7 @@ Read the full documentation offline on mobile, e-reader, or print:
 
 | Chapter | Topic |
 |---------|-------|
+| **[First-Timer's Onboarding Guide](docs/ONBOARDING.md)** | **What Moltbook is, how to register Inugami & get your API key, claim via X, connect LLM, first 24h & safety** |
 | [01 Architecture & Safety](docs/01_ARCHITECTURE_AND_SAFETY.md) | L1/L2/L3 Rust workspace, command bus, hard safety invariants, data layout |
 | [02 Feed Triage Workbench](docs/02_WORKBENCH_AND_TRIAGE.md) | Deterministic classifier (injection/scam/crypto/religion/off-topic), muting, reply drafting |
 | [03 Draft Queue, Budget & Inspirations](docs/03_DRAFT_QUEUE_AND_BUDGET.md) | Human approval queue, novelty guard, local caps, 429 penalties, HN & local notes |

@@ -1,6 +1,7 @@
 use eframe::egui;
 
 pub const HELP_MD: &str = include_str!("../../../HELP.md");
+pub const ONBOARDING_MD: &str = include_str!("../../../docs/ONBOARDING.md");
 pub const LICENSES_TEXT: &str =
     "moltcraft - MIT OR Apache-2.0. Bundled crates per Cargo.lock. No GPL source in tree.";
 pub const ABOUT_TEXT: &str = concat!(
@@ -35,6 +36,9 @@ pub const TAB_OTHER: usize = 8;
 pub const TAB_DOCS: usize = 9;
 
 pub fn section_body(tab: &str) -> String {
+    if tab == "Get Started" {
+        return ONBOARDING_MD.trim().to_string();
+    }
     let marker = format!("## {tab}");
     let rest = HELP_MD.split(&marker).nth(1).unwrap_or(HELP_MD);
     let end = rest.find("\n## ").unwrap_or(rest.len());

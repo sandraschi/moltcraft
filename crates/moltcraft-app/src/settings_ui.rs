@@ -32,6 +32,7 @@ pub struct SettingsDraw<'a> {
     pub moltbook: &'a mut MoltbookUiState,
     pub demo_on_next_launch: &'a mut bool,
     pub on_save_demo_flag: &'a mut bool,
+    pub open_onboarding: &'a mut bool,
 }
 
 fn write_credentials_file(data_dir: &Path, api_key: &str) -> Result<(), String> {
@@ -118,6 +119,7 @@ pub fn settings_page(ui: &mut egui::Ui, draw: &mut SettingsDraw<'_>) {
                             draw.moltbook,
                             draw.demo_on_next_launch,
                             draw.on_save_demo_flag,
+                            draw.open_onboarding,
                         );
                     });
                 }
@@ -201,6 +203,7 @@ fn persona_settings(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn moltbook_settings(
     ui: &mut egui::Ui,
     locale: AppLocale,
@@ -209,12 +212,21 @@ fn moltbook_settings(
     state: &mut MoltbookUiState,
     demo_on_next_launch: &mut bool,
     on_save_demo_flag: &mut bool,
+    open_onboarding: &mut bool,
 ) {
     if state.cached_status.is_none() {
         refresh_status_cache(ctx, state);
     }
 
-    ui.heading("Moltbook connection");
+    ui.horizontal_wrapped(|ui| {
+        ui.heading("Moltbook connection");
+        if ui
+            .button("First time on Moltbook? Open Onboarding & API Key Guide")
+            .clicked()
+        {
+            *open_onboarding = true;
+        }
+    });
     let data_dir = default_data_dir();
     ui.monospace(format!("Data: {}", data_dir.display()));
     ui.label(if locale == AppLocale::Deutsch {

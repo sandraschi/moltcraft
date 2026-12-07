@@ -640,6 +640,7 @@ impl MoltCraftApp {
                 self.cache.last_queue = Some(views::refresh_queue(&self.ctx));
             }
             if self.page == Page::Settings {
+                let mut open_onboarding = false;
                 let mut settings = settings_ui::SettingsDraw {
                     locale: self.locale,
                     cache: &mut self.cache,
@@ -650,8 +651,13 @@ impl MoltCraftApp {
                     moltbook: &mut self.moltbook_ui,
                     demo_on_next_launch: &mut self.persist.demo,
                     on_save_demo_flag: &mut self.save_demo_flag,
+                    open_onboarding: &mut open_onboarding,
                 };
                 settings_ui::settings_page(ui, &mut settings);
+                if open_onboarding {
+                    self.help_open = true;
+                    self.help_tab = help_ui::TAB_GET_STARTED;
+                }
                 if self.save_demo_flag {
                     save_persist(&self.persist);
                     self.save_demo_flag = false;
