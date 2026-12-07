@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS sent(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, event TEXT NOT NULL, detail TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS mutes(name TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS inspirations(id TEXT PRIMARY KEY, item_json TEXT NOT NULL, fetched_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS replies(id TEXT PRIMARY KEY, item_json TEXT NOT NULL, verdict_json TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0, fetched_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 ";
 
@@ -83,7 +84,12 @@ impl Store {
             self.conn.execute(
                 "INSERT INTO posts(id,post_json,verdict_json,fetched_at) VALUES(?1,?2,?3,?4)
                  ON CONFLICT(id) DO UPDATE SET post_json=?2, verdict_json=?3, fetched_at=?4",
-                params![p.id, serde_json::to_string(p)?, serde_json::to_string(v)?, now_secs()],
+                params![
+                    p.id,
+                    serde_json::to_string(p)?,
+                    serde_json::to_string(v)?,
+                    now_secs()
+                ],
             )?;
         }
         Ok(())
@@ -93,7 +99,9 @@ impl Store {
         let mut st = self
             .conn
             .prepare("SELECT post_json, verdict_json FROM posts ORDER BY fetched_at DESC, rowid DESC LIMIT ?1")?;
-        let rows = st.query_map(params![limit], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let rows = st.query_map(params![limit], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
         let mut out = Vec::new();
         for row in rows {
             let (p, v) = row?;
@@ -105,9 +113,11 @@ impl Store {
     pub fn post(&self, id: &str) -> Result<Option<(Post, Verdict)>> {
         let r: Option<(String, String)> = self
             .conn
-            .query_row("SELECT post_json, verdict_json FROM posts WHERE id=?1", params![id], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
+            .query_row(
+                "SELECT post_json, verdict_json FROM posts WHERE id=?1",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .optional()?;
         match r {
             Some((p, v)) => Ok(Some((serde_json::from_str(&p)?, serde_json::from_str(&v)?))),
@@ -137,15 +147,25 @@ impl Store {
 
     pub fn draft(&self, id: i64) -> Result<Draft> {
         self.conn
-            .query_row("SELECT * FROM drafts WHERE id=?1", params![id], draft_from_row)
+            .query_row(
+                "SELECT * FROM drafts WHERE id=?1",
+                params![id],
+                draft_from_row,
+            )
             .optional()?
             .ok_or_else(|| MoltError::NotFound(format!("draft {id}")))
     }
 
     pub fn drafts(&self, status: Option<DraftStatus>) -> Result<Vec<Draft>> {
         let (sql, arg) = match status {
-            Some(s) => ("SELECT * FROM drafts WHERE status=?1 ORDER BY id DESC", s.as_str().to_string()),
-            None => ("SELECT * FROM drafts WHERE ?1='' OR 1=1 ORDER BY id DESC", String::new()),
+            Some(s) => (
+                "SELECT * FROM drafts WHERE status=?1 ORDER BY id DESC",
+                s.as_str().to_string(),
+            ),
+            None => (
+                "SELECT * FROM drafts WHERE ?1='' OR 1=1 ORDER BY id DESC",
+                String::new(),
+            ),
         };
         let mut st = self.conn.prepare(sql)?;
         let rows = st.query_map(params![arg], draft_from_row)?;
@@ -153,7 +173,10 @@ impl Store {
     }
 
     pub fn set_status(&self, id: i64, status: DraftStatus) -> Result<()> {
-        let n = self.conn.execute("UPDATE drafts SET status=?1 WHERE id=?2", params![status.as_str(), id])?;
+        let n = self.conn.execute(
+            "UPDATE drafts SET status=?1 WHERE id=?2",
+            params![status.as_str(), id],
+        )?;
         if n == 0 {
             return Err(MoltError::NotFound(format!("draft {id}")));
         }
@@ -161,7 +184,10 @@ impl Store {
     }
 
     pub fn set_body(&self, id: i64, body: &str) -> Result<()> {
-        self.conn.execute("UPDATE drafts SET body=?1 WHERE id=?2 AND status='pending'", params![body, id])?;
+        self.conn.execute(
+            "UPDATE drafts SET body=?1 WHERE id=?2 AND status='pending'",
+            params![body, id],
+        )?;
         Ok(())
     }
 
@@ -188,7 +214,10 @@ impl Store {
         let mut out = Vec::new();
         for row in rows {
             let (ts, k) = row?;
-            out.push(SentRecord { ts, kind: DraftKind::parse(&k).unwrap_or(DraftKind::Comment) });
+            out.push(SentRecord {
+                ts,
+                kind: DraftKind::parse(&k).unwrap_or(DraftKind::Comment),
+            });
         }
         Ok(out)
     }
@@ -204,25 +233,35 @@ impl Store {
 
     // ---- audit ----
     pub fn audit(&self, event: &str, detail: &str) -> Result<()> {
-        self.conn
-            .execute("INSERT INTO audit(ts,event,detail) VALUES(?1,?2,?3)", params![now_secs(), event, detail])?;
+        self.conn.execute(
+            "INSERT INTO audit(ts,event,detail) VALUES(?1,?2,?3)",
+            params![now_secs(), event, detail],
+        )?;
         Ok(())
     }
 
     pub fn audit_tail(&self, n: u32) -> Result<Vec<(i64, String, String)>> {
-        let mut st = self.conn.prepare("SELECT ts,event,detail FROM audit ORDER BY id DESC LIMIT ?1")?;
+        let mut st = self
+            .conn
+            .prepare("SELECT ts,event,detail FROM audit ORDER BY id DESC LIMIT ?1")?;
         let rows = st.query_map(params![n], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
     // ---- mutes ----
     pub fn mute(&self, name: &str) -> Result<()> {
-        self.conn.execute("INSERT OR IGNORE INTO mutes(name) VALUES(?1)", params![name.to_lowercase()])?;
+        self.conn.execute(
+            "INSERT OR IGNORE INTO mutes(name) VALUES(?1)",
+            params![name.to_lowercase()],
+        )?;
         Ok(())
     }
 
     pub fn unmute(&self, name: &str) -> Result<()> {
-        self.conn.execute("DELETE FROM mutes WHERE name=?1", params![name.to_lowercase()])?;
+        self.conn.execute(
+            "DELETE FROM mutes WHERE name=?1",
+            params![name.to_lowercase()],
+        )?;
         Ok(())
     }
 
@@ -245,9 +284,9 @@ impl Store {
     }
 
     pub fn inspirations(&self, limit: u32) -> Result<Vec<Inspiration>> {
-        let mut st = self
-            .conn
-            .prepare("SELECT item_json FROM inspirations ORDER BY fetched_at DESC, rowid DESC LIMIT ?1")?;
+        let mut st = self.conn.prepare(
+            "SELECT item_json FROM inspirations ORDER BY fetched_at DESC, rowid DESC LIMIT ?1",
+        )?;
         let rows = st.query_map(params![limit], |r| r.get::<_, String>(0))?;
         let mut out = Vec::new();
         for row in rows {
@@ -256,9 +295,77 @@ impl Store {
         Ok(out)
     }
 
+    // ---- replies ----
+    pub fn save_replies(&self, items: &[(ReplyItem, Verdict)]) -> Result<usize> {
+        let mut inserted = 0usize;
+        for (r, v) in items {
+            let n = self.conn.execute(
+                "INSERT OR IGNORE INTO replies(id,item_json,verdict_json,seen,fetched_at) VALUES(?1,?2,?3,0,?4)",
+                params![r.id, serde_json::to_string(r)?, serde_json::to_string(v)?, now_secs()],
+            )?;
+            inserted += n;
+        }
+        Ok(inserted)
+    }
+
+    pub fn replies(&self, unread_only: bool, limit: u32) -> Result<Vec<(ReplyItem, Verdict)>> {
+        let sql = if unread_only {
+            "SELECT item_json, verdict_json, seen FROM replies WHERE seen=0 ORDER BY fetched_at DESC, rowid DESC LIMIT ?1"
+        } else {
+            "SELECT item_json, verdict_json, seen FROM replies ORDER BY seen ASC, fetched_at DESC, rowid DESC LIMIT ?1"
+        };
+        let mut st = self.conn.prepare(sql)?;
+        let rows = st.query_map(params![limit], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)? != 0,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (item_s, v_s, seen) = row?;
+            let mut item: ReplyItem = serde_json::from_str(&item_s)?;
+            item.seen = seen;
+            out.push((item, serde_json::from_str(&v_s)?));
+        }
+        Ok(out)
+    }
+
+    pub fn mark_reply_seen(&self, id: &str) -> Result<()> {
+        let n = self
+            .conn
+            .execute("UPDATE replies SET seen=1 WHERE id=?1", params![id])?;
+        if n == 0 {
+            return Err(MoltError::NotFound(format!("reply {id}")));
+        }
+        Ok(())
+    }
+
+    pub fn unread_reply_count(&self) -> Result<usize> {
+        let n: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM replies WHERE seen=0", [], |r| {
+                r.get(0)
+            })?;
+        Ok(n.max(0) as usize)
+    }
+
+    /// Post IDs Inugami has sent comments on (or published posts to) that we should watch for replies.
+    pub fn watched_post_ids(&self, limit: u32) -> Result<Vec<String>> {
+        let mut st = self.conn.prepare(
+            "SELECT DISTINCT target FROM sent WHERE kind='comment' AND target IS NOT NULL AND target != '' ORDER BY id DESC LIMIT ?1",
+        )?;
+        let rows = st.query_map(params![limit], |r| r.get::<_, String>(0))?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
     // ---- kv ----
     pub fn kv_get(&self, k: &str) -> Result<Option<String>> {
-        Ok(self.conn.query_row("SELECT v FROM kv WHERE k=?1", params![k], |r| r.get(0)).optional()?)
+        Ok(self
+            .conn
+            .query_row("SELECT v FROM kv WHERE k=?1", params![k], |r| r.get(0))
+            .optional()?)
     }
 
     pub fn kv_set(&self, k: &str, v: &str) -> Result<()> {
@@ -272,7 +379,7 @@ impl Store {
     /// Wipe everything except credentials-free settings (demo reset / start fresh).
     pub fn clear_all(&self) -> Result<()> {
         self.conn.execute_batch(
-            "DELETE FROM posts; DELETE FROM drafts; DELETE FROM sent; DELETE FROM inspirations; DELETE FROM audit;",
+            "DELETE FROM posts; DELETE FROM drafts; DELETE FROM sent; DELETE FROM inspirations; DELETE FROM replies; DELETE FROM audit;",
         )?;
         Ok(())
     }
@@ -303,7 +410,10 @@ mod tests {
         assert_eq!(d.status, DraftStatus::Pending);
         assert_eq!(d.refs, vec!["hn:1".to_string()]);
         s.set_status(id, DraftStatus::Approved).expect("approve");
-        assert_eq!(s.drafts(Some(DraftStatus::Approved)).expect("list").len(), 1);
+        assert_eq!(
+            s.drafts(Some(DraftStatus::Approved)).expect("list").len(),
+            1
+        );
         assert_eq!(s.drafts(None).expect("all").len(), 1);
         assert!(s.set_status(999, DraftStatus::Sent).is_err());
     }
@@ -321,7 +431,8 @@ mod tests {
     #[test]
     fn sent_records_feed_budget_history() {
         let s = Store::open_memory().expect("mem db");
-        s.record_sent(100, DraftKind::Post, "general", 1).expect("rec");
+        s.record_sent(100, DraftKind::Post, "general", 1)
+            .expect("rec");
         let r = s.sent_records().expect("recs");
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].kind, DraftKind::Post);
@@ -338,6 +449,10 @@ mod tests {
         s.add_draft(&nd("a")).expect("add");
         s.clear_all().expect("clear");
         assert!(s.drafts(None).expect("all").is_empty());
-        assert_eq!(s.kv_get("kill").expect("get"), Some("0".into()), "settings survive clear_all");
+        assert_eq!(
+            s.kv_get("kill").expect("get"),
+            Some("0".into()),
+            "settings survive clear_all"
+        );
     }
 }

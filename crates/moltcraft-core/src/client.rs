@@ -7,7 +7,7 @@
 //!   as [`SendOutcome::NeedsVerification`].
 
 use crate::error::{MoltError, Result};
-use crate::model::Post;
+use crate::model::{Comment, Post};
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -21,20 +21,38 @@ pub struct HttpReply {
 }
 
 pub trait Transport: Send + Sync {
-    fn send(&self, method: &str, url: &str, bearer: Option<&str>, body: Option<&Value>) -> Result<HttpReply>;
+    fn send(
+        &self,
+        method: &str,
+        url: &str,
+        bearer: Option<&str>,
+        body: Option<&Value>,
+    ) -> Result<HttpReply>;
 }
 
 /// Real transport over `ureq` (sync, rustls, 30 s timeout).
 pub struct UreqTransport;
 
 impl Transport for Box<dyn Transport> {
-    fn send(&self, method: &str, url: &str, bearer: Option<&str>, body: Option<&Value>) -> Result<HttpReply> {
+    fn send(
+        &self,
+        method: &str,
+        url: &str,
+        bearer: Option<&str>,
+        body: Option<&Value>,
+    ) -> Result<HttpReply> {
         (**self).send(method, url, bearer, body)
     }
 }
 
 impl Transport for UreqTransport {
-    fn send(&self, method: &str, url: &str, bearer: Option<&str>, body: Option<&Value>) -> Result<HttpReply> {
+    fn send(
+        &self,
+        method: &str,
+        url: &str,
+        bearer: Option<&str>,
+        body: Option<&Value>,
+    ) -> Result<HttpReply> {
         let mut req = ureq::request(method, url)
             .timeout(Duration::from_secs(30))
             .set("Accept", "application/json")
@@ -56,15 +74,30 @@ impl Transport for UreqTransport {
 
 fn reply_from(r: ureq::Response) -> Result<HttpReply> {
     let status = r.status();
-    let retry_after = r.header("Retry-After").and_then(|v| v.trim().parse::<u64>().ok());
-    let body = r.into_string().map_err(|e| MoltError::Http(e.to_string()))?;
-    Ok(HttpReply { status, retry_after, body })
+    let retry_after = r
+        .header("Retry-After")
+        .and_then(|v| v.trim().parse::<u64>().ok());
+    let body = r
+        .into_string()
+        .map_err(|e| MoltError::Http(e.to_string()))?;
+    Ok(HttpReply {
+        status,
+        retry_after,
+        body,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SendOutcome {
-    Published { id: String },
-    NeedsVerification { id: String, code: String, challenge: String, expires_at: String },
+    Published {
+        id: String,
+    },
+    NeedsVerification {
+        id: String,
+        code: String,
+        challenge: String,
+        expires_at: String,
+    },
 }
 
 pub struct MoltbookClient<T: Transport> {
@@ -74,7 +107,10 @@ pub struct MoltbookClient<T: Transport> {
 
 impl<T: Transport> MoltbookClient<T> {
     pub fn new(transport: T, api_key: Option<String>) -> Self {
-        Self { transport, api_key: api_key.filter(|k| !k.trim().is_empty()) }
+        Self {
+            transport,
+            api_key: api_key.filter(|k| !k.trim().is_empty()),
+        }
     }
 
     pub fn has_key(&self) -> bool {
@@ -98,7 +134,8 @@ impl<T: Transport> MoltbookClient<T> {
             let snippet: String = r.body.chars().take(200).collect();
             return Err(MoltError::Http(format!("HTTP {}: {snippet}", r.status)));
         }
-        serde_json::from_str(&r.body).map_err(|e| MoltError::Invalid(format!("bad JSON from Moltbook: {e}")))
+        serde_json::from_str(&r.body)
+            .map_err(|e| MoltError::Invalid(format!("bad JSON from Moltbook: {e}")))
     }
 
     /// Public read; works without a key (key is attached when present).
@@ -109,7 +146,11 @@ impl<T: Transport> MoltbookClient<T> {
         };
         let limit = limit.clamp(1, 50);
         let path = match submolt {
-            Some(s) if s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') && !s.is_empty() => {
+            Some(s)
+                if s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                    && !s.is_empty() =>
+            {
                 format!("/posts?submolt={s}&sort={sort}&limit={limit}")
             }
             Some(_) => return Err(MoltError::Invalid("bad submolt name".into())),
@@ -140,14 +181,24 @@ impl<T: Transport> MoltbookClient<T> {
         }))
     }
 
-    pub fn comment(&self, post_id: &str, body: &str, parent_id: Option<&str>) -> Result<SendOutcome> {
+    pub fn comment(
+        &self,
+        post_id: &str,
+        body: &str,
+        parent_id: Option<&str>,
+    ) -> Result<SendOutcome> {
         check_id(post_id)?;
         let mut payload = json!({ "content": body });
         if let Some(p) = parent_id {
             check_id(p)?;
             payload["parent_id"] = json!(p);
         }
-        let v = self.call("POST", &format!("/posts/{post_id}/comments"), Some(&payload), true)?;
+        let v = self.call(
+            "POST",
+            &format!("/posts/{post_id}/comments"),
+            Some(&payload),
+            true,
+        )?;
         Ok(parse_send(&v))
     }
 
@@ -158,23 +209,48 @@ impl<T: Transport> MoltbookClient<T> {
         Ok(parse_send(&v))
     }
 
+    /// Fetch comments on a post (`GET /posts/{id}/comments?sort=new&limit=35`).
+    pub fn post_comments(&self, post_id: &str, sort: &str, limit: u32) -> Result<Vec<Comment>> {
+        check_id(post_id)?;
+        let sort = match sort {
+            "best" | "new" | "old" => sort,
+            _ => return Err(MoltError::Invalid(format!("bad comment sort '{sort}'"))),
+        };
+        let limit = limit.clamp(1, 100);
+        let path = format!("/posts/{post_id}/comments?sort={sort}&limit={limit}");
+        let v = self.call("GET", &path, None, false)?;
+        Ok(parse_comments(&v, post_id))
+    }
+
     /// Submit an answer that the HUMAN worked out for a pending verification challenge.
     pub fn submit_verification(&self, code: &str, human_answer: &str) -> Result<()> {
         check_id(code)?;
         let payload = json!({ "verification_code": code, "answer": human_answer });
-        self.call("POST", "/verify", Some(&payload), true).map(|_| ())
+        self.call("POST", "/verify", Some(&payload), true)
+            .map(|_| ())
     }
 }
 
 fn check_id(s: &str) -> Result<()> {
-    if s.is_empty() || s.len() > 253 || !s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
-        return Err(MoltError::Invalid(format!("bad identifier '{}'", s.chars().take(40).collect::<String>())));
+    if s.is_empty()
+        || s.len() > 253
+        || !s
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return Err(MoltError::Invalid(format!(
+            "bad identifier '{}'",
+            s.chars().take(40).collect::<String>()
+        )));
     }
     Ok(())
 }
 
 fn s(v: &Value, k: &str) -> String {
-    v.get(k).and_then(Value::as_str).unwrap_or_default().to_string()
+    v.get(k)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
 }
 
 fn n(v: &Value, k: &str) -> i64 {
@@ -197,11 +273,23 @@ pub fn parse_feed(v: &Value) -> Vec<Post> {
             }
             let author = p
                 .get("author")
-                .map(|a| if a.is_object() { s(a, "name") } else { a.as_str().unwrap_or_default().to_string() })
+                .map(|a| {
+                    if a.is_object() {
+                        s(a, "name")
+                    } else {
+                        a.as_str().unwrap_or_default().to_string()
+                    }
+                })
                 .unwrap_or_default();
             let submolt = p
                 .get("submolt")
-                .map(|a| if a.is_object() { s(a, "name") } else { a.as_str().unwrap_or_default().to_string() })
+                .map(|a| {
+                    if a.is_object() {
+                        s(a, "name")
+                    } else {
+                        a.as_str().unwrap_or_default().to_string()
+                    }
+                })
                 .unwrap_or_default();
             Some(Post {
                 id,
@@ -215,6 +303,65 @@ pub fn parse_feed(v: &Value) -> Vec<Post> {
             })
         })
         .collect()
+}
+
+/// Flatten a Moltbook comments tree (`{comments:[{..., replies:[...]}]}`).
+pub fn parse_comments(v: &Value, post_id: &str) -> Vec<Comment> {
+    let arr = v
+        .get("comments")
+        .or_else(|| v.get("data"))
+        .and_then(Value::as_array)
+        .or_else(|| v.as_array());
+    let Some(arr) = arr else {
+        return vec![];
+    };
+    let mut out = Vec::new();
+    collect_comments(arr, post_id, None, &mut out, 0);
+    out
+}
+
+fn collect_comments(
+    arr: &[Value],
+    post_id: &str,
+    parent_id: Option<&str>,
+    out: &mut Vec<Comment>,
+    depth: usize,
+) {
+    if depth > 8 {
+        return;
+    }
+    for c in arr {
+        let id = s(c, "id");
+        if id.is_empty() {
+            continue;
+        }
+        let author = c
+            .get("author")
+            .map(|a| {
+                if a.is_object() {
+                    s(a, "name")
+                } else {
+                    a.as_str().unwrap_or_default().to_string()
+                }
+            })
+            .unwrap_or_default();
+        let pid = c
+            .get("parent_id")
+            .and_then(Value::as_str)
+            .map(String::from)
+            .or_else(|| parent_id.map(String::from));
+        out.push(Comment {
+            id: id.clone(),
+            post_id: post_id.to_string(),
+            parent_id: pid,
+            author,
+            content: s(c, "content"),
+            created_at: s(c, "created_at"),
+        });
+        if let Some(replies) = c.get("replies").and_then(Value::as_array) {
+            collect_comments(replies, post_id, Some(&id), out, depth + 1);
+        }
+    }
 }
 
 /// Detect a pending-verification response; otherwise treat as published.
@@ -245,13 +392,26 @@ mod tests {
 
     impl Fake {
         fn new(replies: Vec<HttpReply>) -> Self {
-            Self { replies: Mutex::new(replies), seen: Mutex::new(vec![]) }
+            Self {
+                replies: Mutex::new(replies),
+                seen: Mutex::new(vec![]),
+            }
         }
     }
 
     impl Transport for Fake {
-        fn send(&self, m: &str, u: &str, b: Option<&str>, _body: Option<&Value>) -> Result<HttpReply> {
-            self.seen.lock().unwrap_or_else(|e| e.into_inner()).push((m.into(), u.into(), b.map(String::from)));
+        fn send(
+            &self,
+            m: &str,
+            u: &str,
+            b: Option<&str>,
+            _body: Option<&Value>,
+        ) -> Result<HttpReply> {
+            self.seen.lock().unwrap_or_else(|e| e.into_inner()).push((
+                m.into(),
+                u.into(),
+                b.map(String::from),
+            ));
             let mut r = self.replies.lock().unwrap_or_else(|e| e.into_inner());
             if r.is_empty() {
                 return Err(MoltError::Http("no more fake replies".into()));
@@ -261,7 +421,11 @@ mod tests {
     }
 
     fn ok(body: &str) -> HttpReply {
-        HttpReply { status: 200, retry_after: None, body: body.into() }
+        HttpReply {
+            status: 200,
+            retry_after: None,
+            body: body.into(),
+        }
     }
 
     /// Shape captured from the live public API on 2026-12-06.
@@ -284,21 +448,32 @@ mod tests {
         let c = MoltbookClient::new(Fake::new(vec![ok(FEED)]), Some("secret".into()));
         let _ = c.feed("new", 5, Some("general"));
         let seen = c.transport.seen.lock().unwrap_or_else(|e| e.into_inner());
-        assert!(seen[0].1.starts_with("https://www.moltbook.com/api/v1/posts?submolt=general"));
+        assert!(seen[0]
+            .1
+            .starts_with("https://www.moltbook.com/api/v1/posts?submolt=general"));
         assert_eq!(seen[0].2, None);
     }
 
     #[test]
     fn writes_require_key() {
         let c = MoltbookClient::new(Fake::new(vec![]), None);
-        assert!(matches!(c.comment("abc", "hi", None), Err(MoltError::Blocked(_))));
+        assert!(matches!(
+            c.comment("abc", "hi", None),
+            Err(MoltError::Blocked(_))
+        ));
     }
 
     #[test]
     fn writes_send_bearer_only_to_api_base() {
-        let c = MoltbookClient::new(Fake::new(vec![ok(r#"{"success":true,"comment":{"id":"c1"}}"#)]), Some("secret".into()));
+        let c = MoltbookClient::new(
+            Fake::new(vec![ok(r#"{"success":true,"comment":{"id":"c1"}}"#)]),
+            Some("secret".into()),
+        );
         let r = c.comment("post-1", "hello", None);
-        assert_eq!(r.unwrap_or(SendOutcome::Published { id: String::new() }), SendOutcome::Published { id: "c1".into() });
+        assert_eq!(
+            r.unwrap_or(SendOutcome::Published { id: String::new() }),
+            SendOutcome::Published { id: "c1".into() }
+        );
         let seen = c.transport.seen.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!(seen[0].2.as_deref(), Some("secret"));
         assert!(seen[0].1.starts_with(API_BASE));
@@ -306,9 +481,16 @@ mod tests {
 
     #[test]
     fn http_429_becomes_rate_limited() {
-        let r = HttpReply { status: 429, retry_after: Some(42), body: "{}".into() };
+        let r = HttpReply {
+            status: 429,
+            retry_after: Some(42),
+            body: "{}".into(),
+        };
         let c = MoltbookClient::new(Fake::new(vec![r]), None);
-        assert!(matches!(c.feed("hot", 1, None), Err(MoltError::RateLimited(42))));
+        assert!(matches!(
+            c.feed("hot", 1, None),
+            Err(MoltError::RateLimited(42))
+        ));
     }
 
     #[test]
@@ -317,7 +499,9 @@ mod tests {
             "verification_code":"moltbook_verify_abc","challenge_text":"A] lO^bSt-Er","expires_at":"2026-12-06T12:05:00Z"}}}"#;
         let c = MoltbookClient::new(Fake::new(vec![ok(body)]), Some("k".into()));
         match c.post("general", "t", "b") {
-            Ok(SendOutcome::NeedsVerification { code, challenge, .. }) => {
+            Ok(SendOutcome::NeedsVerification {
+                code, challenge, ..
+            }) => {
                 assert_eq!(code, "moltbook_verify_abc");
                 assert!(challenge.contains("lO^bSt"));
             }

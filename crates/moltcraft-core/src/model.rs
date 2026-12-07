@@ -167,3 +167,27 @@ pub struct Inspiration {
     pub comments: i64,
     pub note: String,
 }
+
+/// A comment fetched from a Moltbook thread. UNTRUSTED text.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Comment {
+    pub id: String,
+    pub post_id: String,
+    pub parent_id: Option<String>,
+    pub author: String,
+    pub content: String,
+    pub created_at: String,
+}
+
+/// A reply directed at Inugami's threads, stored with its triage verdict and seen state.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ReplyItem {
+    pub id: String,
+    pub post_id: String,
+    pub post_title: String,
+    pub author: String,
+    pub content: String,
+    pub created_at: String,
+    #[serde(default)]
+    pub seen: bool,
+}
