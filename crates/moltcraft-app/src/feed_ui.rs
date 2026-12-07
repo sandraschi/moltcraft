@@ -690,6 +690,36 @@ fn thread_reader(
                 cache.status_line =
                     format!("Attached post {id} to Inugami chat as untrusted context.");
             }
+            if ui.button("Save to Depot").clicked() {
+                let captured_comments = state
+                    .comments_cache
+                    .get(id)
+                    .and_then(|v| v["items"].as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                let v = moltcraft_core::dispatch(
+                    ctx,
+                    Command::DepotSave {
+                        network: Some(ctx.network()),
+                        submolt: submolt.to_string(),
+                        post_id: id.to_string(),
+                        title: title.to_string(),
+                        author: author.to_string(),
+                        post_body: content.to_string(),
+                        comments: captured_comments,
+                        tags: vec![category.to_string(), submolt.to_string()],
+                        note: String::new(),
+                    },
+                );
+                cache.status_line = if v["ok"].as_bool() == Some(true) {
+                    format!(
+                        "Saved thread to Bot Depot (#{}).",
+                        v["id"].as_i64().unwrap_or(0)
+                    )
+                } else {
+                    format!("Depot error: {}", v["error"].as_str().unwrap_or("unknown"))
+                };
+            }
             if ui.button("Reload comments").clicked() {
                 state.fetch_comments_async(ctx, id);
             }

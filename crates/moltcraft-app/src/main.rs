@@ -11,6 +11,7 @@
 mod ai_engine;
 mod chat;
 mod dashboard_ui;
+mod depot_ui;
 mod feed_ui;
 mod help_ui;
 mod queue_ui;
@@ -124,6 +125,7 @@ struct MoltCraftApp {
     chat_goto_settings: bool,
     feed_ui: feed_ui::FeedUiState,
     queue_ui: queue_ui::QueueUiState,
+    depot_ui: depot_ui::DepotUiState,
     moltbook_ui: settings_ui::MoltbookUiState,
     ai: ai_engine::AiWorker,
     last_heartbeat: Instant,
@@ -156,6 +158,7 @@ impl MoltCraftApp {
                     "budget" => page = Page::Budget,
                     "queue" => page = Page::Queue,
                     "inspirations" => page = Page::Inspirations,
+                    "depot" => page = Page::Depot,
                     "settings" => page = Page::Settings,
                     "persona" => {
                         page = Page::Settings;
@@ -277,6 +280,7 @@ impl MoltCraftApp {
             chat_goto_settings: false,
             feed_ui,
             queue_ui,
+            depot_ui: depot_ui::DepotUiState::default(),
             moltbook_ui: settings_ui::MoltbookUiState::default(),
             ai: ai_engine::AiWorker::default(),
             last_heartbeat: Instant::now(),
@@ -285,7 +289,12 @@ impl MoltCraftApp {
     }
 
     fn persona_name(&self) -> String {
-        self.ctx.persona.name.clone()
+        self.ctx
+            .store
+            .kv_get("active_persona")
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| self.ctx.persona.name.clone())
     }
 
     fn apply_menu(&mut self, actions: MenuActions) {
@@ -670,6 +679,15 @@ impl MoltCraftApp {
                     self.settings_tab = 3;
                 }
                 self.apply_menu(d_act.menu);
+            } else if self.page == Page::Depot {
+                depot_ui::depot_view(
+                    ui,
+                    self.locale,
+                    &palette,
+                    &mut self.cache,
+                    &self.ctx,
+                    &mut self.depot_ui,
+                );
             } else if self.page == Page::Settings {
                 let mut open_onboarding = false;
                 let mut settings = settings_ui::SettingsDraw {

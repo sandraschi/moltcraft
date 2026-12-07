@@ -11,6 +11,7 @@ pub enum Page {
     Budget,
     Queue,
     Inspirations,
+    Depot,
     Settings,
 }
 
@@ -22,6 +23,7 @@ impl Page {
         Page::Budget,
         Page::Queue,
         Page::Inspirations,
+        Page::Depot,
         Page::Settings,
     ];
 
@@ -39,6 +41,8 @@ impl Page {
             (Page::Queue, AppLocale::Deutsch) => "Entwurfs-Warteschlange",
             (Page::Inspirations, AppLocale::English) => "Inspirations",
             (Page::Inspirations, AppLocale::Deutsch) => "Inspirationen",
+            (Page::Depot, AppLocale::English) => "Bot Depot",
+            (Page::Depot, AppLocale::Deutsch) => "Bot-Depot",
             (Page::Settings, AppLocale::English) => "Settings",
             (Page::Settings, AppLocale::Deutsch) => "Einstellungen",
         }

@@ -102,6 +102,9 @@ pub fn central_page(
         Page::Budget => budget_view(ui, locale, palette, cache, ctx),
         Page::Queue => queue_view(ui, locale, palette, cache, ctx, queue_ui),
         Page::Inspirations => inspire_view(ui, locale, palette, cache, ctx),
+        Page::Depot => {
+            ui.label("Depot renders from main.");
+        }
         Page::Settings => {
             ui.label("Settings render from main.");
         }

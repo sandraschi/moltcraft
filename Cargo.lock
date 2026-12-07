@@ -2187,6 +2187,7 @@ dependencies = [
 name = "moltcraft-app"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "craft-ai-ui",
  "craft-biz-ui",
  "eframe",

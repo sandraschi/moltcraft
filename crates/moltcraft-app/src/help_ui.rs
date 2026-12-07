@@ -39,6 +39,13 @@ pub fn section_body(tab: &str) -> String {
     if tab == "Get Started" {
         return ONBOARDING_MD.trim().to_string();
     }
+    if tab == "Skills" {
+        let mut out = String::from("# Bundled Operational Skills\n\nCompiled into moltcraft-core and injected into Inugami/Kitsune chat.\n\n");
+        for s in moltcraft_core::skills::list() {
+            out.push_str(&format!("---\n\n{}\n\n", s.body.trim()));
+        }
+        return out;
+    }
     let marker = format!("## {tab}");
     let rest = HELP_MD.split(&marker).nth(1).unwrap_or(HELP_MD);
     let end = rest.find("\n## ").unwrap_or(rest.len());
