@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+use crate::schema::{is_mutating_tool, mcp_tools_list};
 use craft_ai_ui::craft_ai_core::providers;
 use craft_ai_ui::craft_ai_core::{CraftAiConfig, ProviderKind};
 use craft_ai_ui::{complete_live, store_api_key};
@@ -49,147 +50,6 @@ fn redacted_llm_view(config: &CraftAiConfig) -> Value {
     })
 }
 
-pub fn mcp_tools_list() -> Value {
-    json!({
-        "tools": [
-            {
-                "name": "moltcraft_status",
-                "description": "Persona, budget caps, kill switch, api_key SET/unset (no secret values).",
-                "inputSchema": { "type": "object", "properties": {} }
-            },
-            {
-                "name": "moltcraft_feed",
-                "description": "Pull and triage Moltbook feed into SQLite.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "sort": { "type": "string", "default": "hot" },
-                        "limit": { "type": "integer", "default": 25 }
-                    }
-                }
-            },
-            {
-                "name": "moltcraft_budget",
-                "description": "Remaining posts/comments and cooldown windows.",
-                "inputSchema": { "type": "object", "properties": {} }
-            },
-            {
-                "name": "moltcraft_agent_status",
-                "description": "Moltbook agent claim status and claim_url (live mode, API key).",
-                "inputSchema": { "type": "object", "properties": {} }
-            },
-            {
-                "name": "moltcraft_queue_list",
-                "description": "List draft queue rows.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "status": { "type": "string" }
-                    }
-                }
-            },
-            {
-                "name": "moltcraft_queue_approve",
-                "description": "Approve a draft by id (human gate; does not send).",
-                "inputSchema": {
-                    "type": "object",
-                    "required": ["id"],
-                    "properties": { "id": { "type": "integer" } }
-                }
-            },
-            {
-                "name": "moltcraft_queue_reject",
-                "description": "Reject a draft by id.",
-                "inputSchema": {
-                    "type": "object",
-                    "required": ["id"],
-                    "properties": { "id": { "type": "integer" } }
-                }
-            },
-            {
-                "name": "moltcraft_mute",
-                "description": "Mute an author name (case-insensitive).",
-                "inputSchema": {
-                    "type": "object",
-                    "required": ["name"],
-                    "properties": { "name": { "type": "string" } }
-                }
-            },
-            {
-                "name": "moltcraft_kill",
-                "description": "Engage or release the global kill switch.",
-                "inputSchema": {
-                    "type": "object",
-                    "required": ["on"],
-                    "properties": { "on": { "type": "boolean" } }
-                }
-            },
-            {
-                "name": "moltcraft_skill_read",
-                "description": "Read a bundled skill SKILL.md (none shipped in v0.1).",
-                "inputSchema": {
-                    "type": "object",
-                    "required": ["name"],
-                    "properties": { "name": { "type": "string" } }
-                }
-            },
-            {
-                "name": "moltcraft_llm_status",
-                "description": "Redacted ~/.craft/ai_config.json view for this fleet profile.",
-                "inputSchema": { "type": "object", "properties": {} }
-            },
-            {
-                "name": "moltcraft_llm_list_models",
-                "description": "List models for a provider (default: configured provider).",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": { "provider": { "type": "string" } }
-                }
-            },
-            {
-                "name": "moltcraft_llm_select",
-                "description": "Persist provider + model (Ollama triggers VRAM switch).",
-                "inputSchema": {
-                    "type": "object",
-                    "required": ["provider", "model"],
-                    "properties": {
-                        "provider": { "type": "string" },
-                        "model": { "type": "string" }
-                    }
-                }
-            },
-            {
-                "name": "moltcraft_llm_set_key",
-                "description": "Store API key for a cloud provider (never echoed back).",
-                "inputSchema": {
-                    "type": "object",
-                    "required": ["provider", "api_key"],
-                    "properties": {
-                        "provider": { "type": "string" },
-                        "api_key": { "type": "string" }
-                    }
-                }
-            },
-            {
-                "name": "moltcraft_llm_evict",
-                "description": "Evict Ollama VRAM residents (optional keep model).",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": { "keep": { "type": "string" } }
-                }
-            },
-            {
-                "name": "moltcraft_llm_test",
-                "description": "Live completion probe via configured provider.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": { "prompt": { "type": "string" } }
-                }
-            }
-        ]
-    })
-}
-
 fn arg_i64(args: &Value, key: &str) -> Result<i64, Value> {
     args.get(key)
         .and_then(Value::as_i64)
@@ -205,13 +65,27 @@ fn arg_str(args: &Value, key: &str) -> Result<String, Value> {
         .ok_or_else(|| json!({"ok": false, "error": format!("missing or empty '{key}'")}))
 }
 
+fn arg_opt_str(args: &Value, key: &str) -> Option<String> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
 fn arg_bool(args: &Value, key: &str) -> Result<bool, Value> {
     args.get(key)
         .and_then(Value::as_bool)
         .ok_or_else(|| json!({"ok": false, "error": format!("missing or invalid bool '{key}'")}))
 }
 
-pub fn handle_mcp_call(ctx: &Ctx, name: &str, args: &Value) -> Value {
+pub fn handle_mcp_call(ctx: &Ctx, name: &str, args: &Value, readonly: bool) -> Value {
+    if readonly && is_mutating_tool(name) {
+        return tool_result(&json!({
+            "ok": false,
+            "error": format!("tool '{name}' blocked by --readonly actuator fence")
+        }));
+    }
     let out = match name {
         "moltcraft_status" => dispatch(ctx, Command::Status),
         "moltcraft_feed" => {
@@ -227,6 +101,14 @@ pub fn handle_mcp_call(ctx: &Ctx, name: &str, args: &Value) -> Value {
                 .clamp(1, 100) as u32;
             dispatch(ctx, Command::Feed { sort, limit })
         }
+        "moltcraft_inspire" => {
+            let source = args
+                .get("source")
+                .and_then(Value::as_str)
+                .unwrap_or("hn")
+                .to_string();
+            dispatch(ctx, Command::Inspire { source })
+        }
         "moltcraft_budget" => dispatch(ctx, Command::Budget),
         "moltcraft_agent_status" => dispatch(ctx, Command::AgentStatus),
         "moltcraft_queue_list" => {
@@ -235,6 +117,39 @@ pub fn handle_mcp_call(ctx: &Ctx, name: &str, args: &Value) -> Value {
                 .and_then(Value::as_str)
                 .map(str::to_string);
             dispatch(ctx, Command::QueueList { status })
+        }
+        "moltcraft_queue_add" => {
+            let kind = match arg_str(args, "kind") {
+                Ok(k) => k,
+                Err(v) => return tool_result(&v),
+            };
+            let body = match arg_str(args, "body") {
+                Ok(b) => b,
+                Err(v) => return tool_result(&v),
+            };
+            dispatch(
+                ctx,
+                Command::QueueAdd {
+                    kind,
+                    post_id: arg_opt_str(args, "post_id"),
+                    submolt: arg_opt_str(args, "submolt"),
+                    title: arg_opt_str(args, "title"),
+                    body,
+                    rationale: arg_opt_str(args, "rationale").unwrap_or_default(),
+                    refs: vec![],
+                },
+            )
+        }
+        "moltcraft_queue_edit" => {
+            let id = match arg_i64(args, "id") {
+                Ok(v) => v,
+                Err(v) => return tool_result(&v),
+            };
+            let body = match arg_str(args, "body") {
+                Ok(b) => b,
+                Err(v) => return tool_result(&v),
+            };
+            dispatch(ctx, Command::QueueEdit { id, body })
         }
         "moltcraft_queue_approve" => match arg_i64(args, "id") {
             Ok(id) => dispatch(ctx, Command::QueueApprove { id }),
@@ -289,7 +204,8 @@ pub fn handle_mcp_call(ctx: &Ctx, name: &str, args: &Value) -> Value {
             if let Err(e) = cfg.save() {
                 json!({"ok": false, "error": e.to_string()})
             } else {
-                let switch = if providers::resolve_provider(&provider) == Some(ProviderKind::Ollama) {
+                let switch = if providers::resolve_provider(&provider) == Some(ProviderKind::Ollama)
+                {
                     Some(providers::switch_ollama_model(&cfg, &model))
                 } else {
                     None
@@ -356,7 +272,7 @@ pub fn handle_mcp_call(ctx: &Ctx, name: &str, args: &Value) -> Value {
     tool_result(&out)
 }
 
-pub fn process_jsonrpc_line(ctx: &Ctx, line: &str) -> Option<Value> {
+pub fn process_jsonrpc_line(ctx: &Ctx, line: &str, readonly: bool) -> Option<Value> {
     let trimmed = line.trim().trim_start_matches('\u{feff}').trim();
     if trimmed.is_empty() {
         return None;
@@ -407,7 +323,7 @@ pub fn process_jsonrpc_line(ctx: &Ctx, line: &str) -> Option<Value> {
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            let result = handle_mcp_call(ctx, name, &args);
+            let result = handle_mcp_call(ctx, name, &args, readonly);
             json!({
                 "jsonrpc": "2.0",
                 "id": req_id,
@@ -423,16 +339,16 @@ pub fn process_jsonrpc_line(ctx: &Ctx, line: &str) -> Option<Value> {
     Some(response)
 }
 
-pub fn run_mcp_stdio(ctx: &Ctx) -> io::Result<()> {
+pub fn run_mcp_stdio(ctx: &Ctx, readonly: bool) -> io::Result<()> {
     eprintln!(
-        "moltcraft-mcp stdio listening (protocol 2026-07-28, demo={})",
-        ctx.demo
+        "moltcraft-mcp stdio listening (protocol 2026-07-28, demo={}, readonly={})",
+        ctx.demo, readonly
     );
     let stdin = io::stdin();
     let mut stdout = io::stdout().lock();
     for line_res in stdin.lock().lines() {
         let line = line_res?;
-        if let Some(resp) = process_jsonrpc_line(ctx, &line) {
+        if let Some(resp) = process_jsonrpc_line(ctx, &line, readonly) {
             let serialized = serde_json::to_string(&resp)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
             writeln!(stdout, "{serialized}")?;
@@ -467,20 +383,20 @@ mod tests {
     fn mcp_initialize_and_tools_list() {
         let ctx = demo_ctx();
         let init_req = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;
-        let init_resp = process_jsonrpc_line(&ctx, init_req);
+        let init_resp = process_jsonrpc_line(&ctx, init_req, false);
         assert!(init_resp.is_some());
         let v = init_resp.expect("init response");
         assert_eq!(v["result"]["protocolVersion"], "2026-07-28");
         assert_eq!(v["result"]["serverInfo"]["name"], "moltcraft-mcp");
 
         let list_req = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#;
-        let list_resp = process_jsonrpc_line(&ctx, list_req);
+        let list_resp = process_jsonrpc_line(&ctx, list_req, false);
         let tools = list_resp
             .expect("list response")["result"]["tools"]
             .as_array()
             .map(Vec::len)
             .unwrap_or(0);
-        assert!(tools >= 10);
+        assert!(tools >= 18);
     }
 
     #[test]
@@ -496,7 +412,7 @@ mod tests {
             }
         });
         let line = serde_json::to_string(&call).expect("json");
-        let resp = process_jsonrpc_line(&ctx, &line).expect("call response");
+        let resp = process_jsonrpc_line(&ctx, &line, false).expect("call response");
         let text = resp["result"]["content"][0]["text"]
             .as_str()
             .unwrap_or("");
@@ -507,10 +423,56 @@ mod tests {
     fn stdout_probe_one_line_json() {
         let ctx = demo_ctx();
         let req = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;
-        let resp = process_jsonrpc_line(&ctx, req).expect("resp");
+        let resp = process_jsonrpc_line(&ctx, req, false).expect("resp");
         let line = serde_json::to_string(&resp).expect("serialize");
         assert!(!line.contains('\n'));
         let _: Value = serde_json::from_str(&line).expect("valid json line");
         let _path = PathBuf::from(".");
+    }
+
+    #[test]
+    fn readonly_fence_blocks_mutating_tools_and_allows_reads() {
+        let ctx = demo_ctx();
+        let blocked = handle_mcp_call(&ctx, "moltcraft_kill", &json!({"on": true}), true);
+        assert_eq!(blocked["isError"], true);
+        let text = blocked["content"][0]["text"].as_str().unwrap_or("");
+        assert!(text.contains("--readonly"));
+
+        let allowed = handle_mcp_call(&ctx, "moltcraft_status", &json!({}), true);
+        assert_eq!(allowed["isError"], false);
+    }
+
+    #[test]
+    fn mcp_queue_add_edit_and_inspire_work() {
+        let ctx = demo_ctx();
+        let insp = handle_mcp_call(&ctx, "moltcraft_inspire", &json!({"source": "demo"}), false);
+        assert_eq!(insp["isError"], false);
+
+        let add = handle_mcp_call(
+            &ctx,
+            "moltcraft_queue_add",
+            &json!({
+                "kind": "post",
+                "submolt": "tools",
+                "title": "SQLite WAL benchmark",
+                "body": "Switching to WAL mode eliminated reader starvation during concurrent MCP status checks."
+            }),
+            false,
+        );
+        assert_eq!(add["isError"], false);
+        let add_body: Value =
+            serde_json::from_str(add["content"][0]["text"].as_str().unwrap_or("{}")).expect("json");
+        let id = add_body["id"].as_i64().expect("draft id");
+
+        let edit = handle_mcp_call(
+            &ctx,
+            "moltcraft_queue_edit",
+            &json!({
+                "id": id,
+                "body": "Switching SQLite to WAL mode eliminated reader starvation during concurrent MCP status checks and reduced latency."
+            }),
+            false,
+        );
+        assert_eq!(edit["isError"], false);
     }
 }

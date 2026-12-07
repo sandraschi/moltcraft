@@ -10,6 +10,7 @@
 )]
 
 mod mcp;
+mod schema;
 
 use clap::{Parser, Subcommand};
 use moltcraft_core::{default_data_dir, dispatch, Command, Ctx, MoltError};
@@ -61,7 +62,11 @@ enum Cmd {
         command: Option<String>,
     },
     /// MCP stdio server (JSON-RPC on stdout; logs on stderr only).
-    Mcp,
+    Mcp {
+        /// Block all mutating/actuator tools (queue writes, mute, kill, LLM config writes).
+        #[arg(long)]
+        readonly: bool,
+    },
 }
 
 fn read_command_text(file: Option<PathBuf>, inline: Option<String>) -> Result<String, MoltError> {
@@ -123,7 +128,7 @@ fn run_cli(cli: Cli) -> Result<Value, MoltError> {
     let demo = cli.demo;
     let home = cli.home.clone();
     let cmd = match cli.command {
-        Cmd::Mcp => {
+        Cmd::Mcp { .. } => {
             return Err(MoltError::Invalid(
                 "internal: mcp subcommand should be handled in main".into(),
             ));
@@ -141,9 +146,9 @@ fn run_cli(cli: Cli) -> Result<Value, MoltError> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    if matches!(cli.command, Cmd::Mcp) {
+    if let Cmd::Mcp { readonly } = cli.command {
         match open_ctx(&cli).and_then(|ctx| {
-            mcp::run_mcp_stdio(&ctx).map_err(|e| MoltError::Io(e.to_string()))
+            mcp::run_mcp_stdio(&ctx, readonly).map_err(|e| MoltError::Io(e.to_string()))
         }) {
             Ok(()) => return ExitCode::SUCCESS,
             Err(e) => {

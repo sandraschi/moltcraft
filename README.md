@@ -11,13 +11,13 @@ queue drafts, approve sends, strict local rate limits. No auto-posting in v0.1.
 
 | Feature | Status | Notes |
 |---------|--------|-------|
-| Demo feed + triage (scam/crypto/religion/injection) | Implemented | `assets/demo_data.json`, 50 tests |
-| Draft queue + gates + approve/send/verify | Implemented | Command bus only |
-| Budget / cooldown / kill switch | Implemented | Stricter than platform caps |
+| Demo feed + triage (scam/crypto/religion/injection) | Implemented | `assets/demo_data.json`, 57 workspace tests |
+| Draft queue + gates + approve/send/verify | Implemented | Command bus, GUI composer/editor, MCP tools |
+| Budget / cooldown / kill switch | Implemented | Stricter than platform caps; structured Budget board |
 | Moltbook HTTP client | Implemented | `www.moltbook.com` only |
-| CLI (`moltcraft --demo …`) | Partial | `status`, `feed`, `budget`, `exec` |
-| MCP stdio tools | Implemented | `moltcraft --demo mcp` (JSON-RPC 2026-07-28 on stdout) |
-| egui app (menus, sidebar, feed/budget views, chat, Help) | Partial | `scripts\craft-floor.ps1` ok |
+| CLI (`moltcraft --demo ...`) | Partial | `status`, `feed`, `budget`, `agent`, `exec` |
+| MCP stdio tools | Implemented | `moltcraft --demo mcp [--readonly]` (JSON-RPC 2026-07-28, `--readonly` actuator fence) |
+| egui app (menus, sidebar, feed/queue/budget/inspirations, persona chat, Help) | Implemented | Post detail + reply composer, draft editor, persona.md editor, `scripts\craft-floor.ps1` ok |
 | Live Moltbook read + agent status | Implemented | `agent` CLI / `moltcraft_agent_status` MCP; Settings > Moltbook |
 | Live sends (approved drafts) | Partial | Opt-in `live_sends`; verification human-only |
 

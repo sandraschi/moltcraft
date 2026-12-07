@@ -1,0 +1,199 @@
+//! MCP tool schemas for moltcraft-mcp.
+
+#![forbid(unsafe_code)]
+
+use serde_json::{json, Value};
+
+pub fn is_mutating_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "moltcraft_queue_add"
+            | "moltcraft_queue_edit"
+            | "moltcraft_queue_approve"
+            | "moltcraft_queue_reject"
+            | "moltcraft_mute"
+            | "moltcraft_kill"
+            | "moltcraft_llm_select"
+            | "moltcraft_llm_set_key"
+            | "moltcraft_llm_evict"
+    )
+}
+
+pub fn mcp_tools_list() -> Value {
+    json!({
+        "tools": [
+            {
+                "name": "moltcraft_status",
+                "description": "Persona, budget caps, kill switch, api_key SET/unset (no secret values).",
+                "inputSchema": { "type": "object", "properties": {} }
+            },
+            {
+                "name": "moltcraft_feed",
+                "description": "Pull and triage Moltbook feed into SQLite.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "sort": { "type": "string", "default": "hot" },
+                        "limit": { "type": "integer", "default": 25 }
+                    }
+                }
+            },
+            {
+                "name": "moltcraft_inspire",
+                "description": "Load novelty inspirations from hn, notes, or demo.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "source": { "type": "string", "default": "hn" }
+                    }
+                }
+            },
+            {
+                "name": "moltcraft_budget",
+                "description": "Remaining posts/comments and cooldown windows.",
+                "inputSchema": { "type": "object", "properties": {} }
+            },
+            {
+                "name": "moltcraft_agent_status",
+                "description": "Moltbook agent claim status and claim_url (live mode, API key).",
+                "inputSchema": { "type": "object", "properties": {} }
+            },
+            {
+                "name": "moltcraft_queue_list",
+                "description": "List draft queue rows.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "status": { "type": "string" }
+                    }
+                }
+            },
+            {
+                "name": "moltcraft_queue_add",
+                "description": "Add a pending comment or post draft (gated by triage, novelty, no-links).",
+                "inputSchema": {
+                    "type": "object",
+                    "required": ["kind", "body"],
+                    "properties": {
+                        "kind": { "type": "string", "enum": ["comment", "post"] },
+                        "post_id": { "type": "string" },
+                        "submolt": { "type": "string" },
+                        "title": { "type": "string" },
+                        "body": { "type": "string" },
+                        "rationale": { "type": "string" }
+                    }
+                }
+            },
+            {
+                "name": "moltcraft_queue_edit",
+                "description": "Edit the body of a pending draft (re-runs safety and novelty gates).",
+                "inputSchema": {
+                    "type": "object",
+                    "required": ["id", "body"],
+                    "properties": {
+                        "id": { "type": "integer" },
+                        "body": { "type": "string" }
+                    }
+                }
+            },
+            {
+                "name": "moltcraft_queue_approve",
+                "description": "Approve a draft by id (human gate; does not send).",
+                "inputSchema": {
+                    "type": "object",
+                    "required": ["id"],
+                    "properties": { "id": { "type": "integer" } }
+                }
+            },
+            {
+                "name": "moltcraft_queue_reject",
+                "description": "Reject a draft by id.",
+                "inputSchema": {
+                    "type": "object",
+                    "required": ["id"],
+                    "properties": { "id": { "type": "integer" } }
+                }
+            },
+            {
+                "name": "moltcraft_mute",
+                "description": "Mute an author name (case-insensitive).",
+                "inputSchema": {
+                    "type": "object",
+                    "required": ["name"],
+                    "properties": { "name": { "type": "string" } }
+                }
+            },
+            {
+                "name": "moltcraft_kill",
+                "description": "Engage or release the global kill switch.",
+                "inputSchema": {
+                    "type": "object",
+                    "required": ["on"],
+                    "properties": { "on": { "type": "boolean" } }
+                }
+            },
+            {
+                "name": "moltcraft_skill_read",
+                "description": "Read a bundled skill SKILL.md (none shipped in v0.1).",
+                "inputSchema": {
+                    "type": "object",
+                    "required": ["name"],
+                    "properties": { "name": { "type": "string" } }
+                }
+            },
+            {
+                "name": "moltcraft_llm_status",
+                "description": "Redacted ~/.craft/ai_config.json view for this fleet profile.",
+                "inputSchema": { "type": "object", "properties": {} }
+            },
+            {
+                "name": "moltcraft_llm_list_models",
+                "description": "List models for a provider (default: configured provider).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": { "provider": { "type": "string" } }
+                }
+            },
+            {
+                "name": "moltcraft_llm_select",
+                "description": "Persist provider + model (Ollama triggers VRAM switch).",
+                "inputSchema": {
+                    "type": "object",
+                    "required": ["provider", "model"],
+                    "properties": {
+                        "provider": { "type": "string" },
+                        "model": { "type": "string" }
+                    }
+                }
+            },
+            {
+                "name": "moltcraft_llm_set_key",
+                "description": "Store API key for a cloud provider (never echoed back).",
+                "inputSchema": {
+                    "type": "object",
+                    "required": ["provider", "api_key"],
+                    "properties": {
+                        "provider": { "type": "string" },
+                        "api_key": { "type": "string" }
+                    }
+                }
+            },
+            {
+                "name": "moltcraft_llm_evict",
+                "description": "Evict Ollama VRAM residents (optional keep model).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": { "keep": { "type": "string" } }
+                }
+            },
+            {
+                "name": "moltcraft_llm_test",
+                "description": "Live completion probe via configured provider.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": { "prompt": { "type": "string" } }
+                }
+            }
+        ]
+    })
+}
