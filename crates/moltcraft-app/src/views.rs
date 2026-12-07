@@ -94,6 +94,9 @@ pub fn central_page(
     ai: &mut AiWorker,
 ) {
     match page {
+        Page::Dashboard => {
+            ui.label("Dashboard renders from main.");
+        }
         Page::Feed => feed_view(ui, locale, palette, cache, ctx, feed_ui),
         Page::Replies => replies_view(ui, locale, palette, cache, ctx, ai),
         Page::Budget => budget_view(ui, locale, palette, cache, ctx),

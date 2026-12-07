@@ -5,6 +5,7 @@ use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke, Stroke
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
+    Dashboard,
     Feed,
     Replies,
     Budget,
@@ -15,6 +16,7 @@ pub enum Page {
 
 impl Page {
     pub const ALL: &[Page] = &[
+        Page::Dashboard,
         Page::Feed,
         Page::Replies,
         Page::Budget,
@@ -25,6 +27,8 @@ impl Page {
 
     pub fn label(self, locale: AppLocale) -> &'static str {
         match (self, locale) {
+            (Page::Dashboard, AppLocale::English) => "Dashboard",
+            (Page::Dashboard, AppLocale::Deutsch) => "Uebersicht",
             (Page::Feed, AppLocale::English) => "Feed triage",
             (Page::Feed, AppLocale::Deutsch) => "Feed-Triage",
             (Page::Replies, AppLocale::English) => "Replies inbox",

@@ -10,6 +10,7 @@
 
 mod ai_engine;
 mod chat;
+mod dashboard_ui;
 mod feed_ui;
 mod help_ui;
 mod queue_ui;
@@ -142,13 +143,14 @@ impl MoltCraftApp {
         let ctx = Ctx::open(data, demo)?;
         let locale = AppLocale::from_shell_lang(&persist.shell.lang);
         let mut skin = load_initial_skin();
-        let mut page = Page::Feed;
+        let mut page = Page::Dashboard;
         let mut settings_tab = 0usize;
         let mut theme_override: Option<ThemeChoice> = None;
 
         for pair in args.windows(2) {
             match pair[0].as_str() {
                 "--page" => match pair[1].as_str() {
+                    "dashboard" => page = Page::Dashboard,
                     "feed" => page = Page::Feed,
                     "replies" => page = Page::Replies,
                     "budget" => page = Page::Budget,
@@ -640,7 +642,35 @@ impl MoltCraftApp {
             if self.page == Page::Queue && self.cache.last_queue.is_none() {
                 self.cache.last_queue = Some(views::refresh_queue(&self.ctx));
             }
-            if self.page == Page::Settings {
+            if self.page == Page::Dashboard {
+                let d_act = dashboard_ui::dashboard_view(
+                    ui,
+                    self.locale,
+                    &palette,
+                    &self.cache,
+                    &self.ctx,
+                    &self.ai,
+                    self.persist.heartbeat,
+                );
+                if let Some(p) = d_act.navigate {
+                    self.page = p;
+                }
+                if d_act.open_submolt_browser {
+                    self.feed_ui.submolt_browser_open = true;
+                }
+                if let Some(pid) = d_act.select_post_id {
+                    self.feed_ui.selected_post_id = Some(pid);
+                }
+                if d_act.open_onboarding {
+                    self.help_open = true;
+                    self.help_tab = help_ui::TAB_GET_STARTED;
+                }
+                if d_act.open_llm_settings {
+                    self.page = Page::Settings;
+                    self.settings_tab = 3;
+                }
+                self.apply_menu(d_act.menu);
+            } else if self.page == Page::Settings {
                 let mut open_onboarding = false;
                 let mut settings = settings_ui::SettingsDraw {
                     locale: self.locale,
