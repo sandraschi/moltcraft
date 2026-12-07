@@ -39,10 +39,6 @@ impl Page {
             (Page::Settings, AppLocale::Deutsch) => "Einstellungen",
         }
     }
-
-    pub fn from_index(idx: usize) -> Option<Self> {
-        Self::ALL.get(idx).copied()
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

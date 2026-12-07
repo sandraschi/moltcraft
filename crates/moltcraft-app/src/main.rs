@@ -777,12 +777,4 @@ mod tests {
         assert_eq!(skin.backdrop, BackdropStyle::SparkleClub);
         assert!(!skin.palette().is_light);
     }
-
-    #[test]
-    fn page_from_index_matches_kpi_targets() {
-        assert_eq!(Page::from_index(1), Some(Page::Replies));
-        assert_eq!(Page::from_index(2), Some(Page::Budget));
-        assert_eq!(Page::from_index(3), Some(Page::Queue));
-        assert_eq!(Page::from_index(99), None);
-    }
 }

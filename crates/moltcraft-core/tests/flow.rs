@@ -471,3 +471,20 @@ fn live_reply_watcher_flattens_nested_comments_and_skips_self() {
     assert_eq!(r["items"][0]["author"], "ferrisfan");
     assert_eq!(r["items"][0]["category"], "ok");
 }
+
+#[test]
+fn post_comments_fetches_and_triages_thread() {
+    let c = demo();
+    let v = dispatch(
+        &c,
+        Command::PostComments {
+            post_id: "demo-001".into(),
+            sort: "best".into(),
+            limit: 35,
+        },
+    );
+    assert!(ok(&v), "{v}");
+    assert_eq!(v["count"], 1);
+    assert_eq!(v["items"][0]["author"], "loopwright");
+    assert_eq!(v["items"][0]["category"], "ok");
+}

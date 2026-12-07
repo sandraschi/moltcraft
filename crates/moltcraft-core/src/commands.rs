@@ -35,6 +35,13 @@ pub enum Command {
         #[serde(default = "d_limit")]
         limit: u32,
     },
+    PostComments {
+        post_id: String,
+        #[serde(default = "d_comment_sort")]
+        sort: String,
+        #[serde(default = "d_comment_limit")]
+        limit: u32,
+    },
     Inspire {
         /// `hn`, `notes` or `demo` (demo is implied in demo mode).
         #[serde(default = "d_hn")]
@@ -116,8 +123,14 @@ pub enum Command {
 fn d_sort() -> String {
     "hot".into()
 }
+fn d_comment_sort() -> String {
+    "best".into()
+}
 fn d_limit() -> u32 {
     25
+}
+fn d_comment_limit() -> u32 {
+    35
 }
 fn d_hn() -> String {
     "hn".into()
@@ -182,6 +195,11 @@ fn run(ctx: &Ctx, cmd: Command) -> Result<Value> {
                 .collect();
             Ok(json!({"items": items}))
         }
+        Command::PostComments {
+            post_id,
+            sort,
+            limit,
+        } => post_comments(ctx, &post_id, &sort, limit),
         Command::Inspire { source } => inspire(ctx, &source),
         Command::Inspirations { limit } => {
             Ok(json!({"items": ctx.store.inspirations(limit.clamp(1, 200))?}))
@@ -315,6 +333,54 @@ fn post_json(p: &Post, v: &Verdict) -> Value {
         "submolt": p.submolt, "upvotes": p.upvotes, "comment_count": p.comment_count, "created_at": p.created_at,
         "category": v.category.as_str(), "reasons": v.reasons, "topic_hits": v.topic_hits,
     })
+}
+
+fn post_comments(ctx: &Ctx, post_id: &str, sort: &str, limit: u32) -> Result<Value> {
+    let reply_cfg = TriageConfig {
+        topics: vec![],
+        require_topic: false,
+    };
+    let comments: Vec<Comment> = if ctx.demo {
+        demo::demo_replies()?
+            .into_iter()
+            .filter(|r| r.post_id == post_id)
+            .map(|r| Comment {
+                id: r.id,
+                post_id: r.post_id,
+                parent_id: None,
+                author: r.author,
+                content: r.content,
+                created_at: r.created_at,
+            })
+            .collect()
+    } else {
+        client(ctx)
+            .post_comments(post_id, sort, limit)
+            .inspect_err(|e| {
+                if let MoltError::RateLimited(s) = e {
+                    let _ = ctx
+                        .store
+                        .kv_set("penalty_until", &(ctx.now() + *s as i64).to_string());
+                }
+            })?
+    };
+    let items: Vec<Value> = comments
+        .iter()
+        .map(|c| {
+            let v = triage::classify_text(&c.content, &reply_cfg);
+            json!({
+                "id": c.id,
+                "post_id": c.post_id,
+                "parent_id": c.parent_id,
+                "author": c.author,
+                "content": triage::truncate_chars(&c.content, 2000),
+                "created_at": c.created_at,
+                "category": v.category.as_str(),
+                "reasons": v.reasons,
+            })
+        })
+        .collect();
+    Ok(json!({"post_id": post_id, "count": items.len(), "items": items}))
 }
 
 fn reply_json(r: &ReplyItem, v: &Verdict) -> Value {
