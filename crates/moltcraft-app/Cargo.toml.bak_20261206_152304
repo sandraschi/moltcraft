@@ -1,0 +1,21 @@
+[package]
+name = "moltcraft-app"
+description = "moltcraft L3: native egui desktop app (calls moltcraft-core in-process)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "moltcraft-app"
+path = "src/main.rs"
+
+[dependencies]
+moltcraft-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+eframe.workspace = true
+egui.workspace = true
+
+[lints]
+workspace = true

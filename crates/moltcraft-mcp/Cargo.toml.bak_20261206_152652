@@ -1,0 +1,20 @@
+[package]
+name = "moltcraft-mcp"
+description = "moltcraft L2: CLI-first binary with an MCP stdio server (`moltcraft mcp`)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "moltcraft"
+path = "src/main.rs"
+
+[dependencies]
+moltcraft-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+
+[lints]
+workspace = true

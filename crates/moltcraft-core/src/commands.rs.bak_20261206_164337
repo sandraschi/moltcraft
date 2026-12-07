@@ -1,0 +1,441 @@
+//! Universal command bus. CLI, MCP and the egui app all build a `Command` and call
+//! [`dispatch`], so the three surfaces cannot disagree. `dispatch` never panics: errors
+//! are encoded as `{"ok": false, "error": "..."}`.
+
+use crate::budget;
+use crate::client::{MoltbookClient, SendOutcome};
+use crate::ctx::{read_moltbook_api_key, Ctx};
+use crate::demo;
+use crate::error::{MoltError, Result};
+use crate::model::*;
+use crate::novelty;
+use crate::sources;
+use crate::store::NewDraft;
+use crate::triage::{self, TriageConfig};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum Command {
+    Status,
+    Feed {
+        #[serde(default = "d_sort")]
+        sort: String,
+        #[serde(default = "d_limit")]
+        limit: u32,
+    },
+    Posts {
+        #[serde(default = "d_limit")]
+        limit: u32,
+    },
+    Inspire {
+        /// `hn`, `notes` or `demo` (demo is implied in demo mode).
+        #[serde(default = "d_hn")]
+        source: String,
+    },
+    Inspirations {
+        #[serde(default = "d_limit")]
+        limit: u32,
+    },
+    QueueList {
+        #[serde(default)]
+        status: Option<String>,
+    },
+    QueueAdd {
+        kind: String,
+        #[serde(default)]
+        post_id: Option<String>,
+        #[serde(default)]
+        submolt: Option<String>,
+        #[serde(default)]
+        title: Option<String>,
+        body: String,
+        #[serde(default)]
+        rationale: String,
+        #[serde(default)]
+        refs: Vec<String>,
+    },
+    QueueEdit { id: i64, body: String },
+    QueueApprove { id: i64 },
+    QueueReject { id: i64 },
+    Send {
+        id: i64,
+    },
+    /// Human-supplied answer to a pending verification challenge. Never computed by moltcraft.
+    Verify { id: i64, answer: String },
+    Budget,
+    Mute { name: String },
+    Unmute { name: String },
+    Kill { on: bool },
+    SetLive { on: bool },
+    Audit {
+        #[serde(default = "d_limit")]
+        limit: u32,
+    },
+    Persona,
+    Reset,
+}
+
+fn d_sort() -> String { "hot".into() }
+fn d_limit() -> u32 { 25 }
+fn d_hn() -> String { "hn".into() }
+
+pub fn dispatch(ctx: &Ctx, cmd: Command) -> Value {
+    match run(ctx, cmd) {
+        Ok(mut v) => {
+            if let Some(o) = v.as_object_mut() {
+                o.insert("ok".into(), json!(true));
+                o.insert("vendor".into(), json!(if ctx.demo { "demo" } else { "live" }));
+            }
+            v
+        }
+        Err(e) => json!({"ok": false, "error": e.to_string(), "vendor": if ctx.demo {"demo"} else {"live"}}),
+    }
+}
+
+fn client(ctx: &Ctx) -> MoltbookClient<&dyn crate::client::Transport> {
+    let key = if ctx.demo {
+        None
+    } else {
+        read_moltbook_api_key(&ctx.data_dir)
+    };
+    MoltbookClient::new(ctx.transport.as_ref(), key)
+}
+
+impl crate::client::Transport for &dyn crate::client::Transport {
+    fn send(&self, m: &str, u: &str, b: Option<&str>, body: Option<&Value>) -> Result<crate::client::HttpReply> {
+        (**self).send(m, u, b, body)
+    }
+}
+
+fn triage_cfg(ctx: &Ctx) -> TriageConfig {
+    TriageConfig { topics: ctx.persona.topics.clone(), require_topic: true }
+}
+
+fn run(ctx: &Ctx, cmd: Command) -> Result<Value> {
+    match cmd {
+        Command::Status => status(ctx),
+        Command::Feed { sort, limit } => feed(ctx, &sort, limit),
+        Command::Posts { limit } => {
+            let items: Vec<Value> = ctx.store.posts(limit.clamp(1, 200))?.iter().map(|(p, v)| post_json(p, v)).collect();
+            Ok(json!({"items": items}))
+        }
+        Command::Inspire { source } => inspire(ctx, &source),
+        Command::Inspirations { limit } => Ok(json!({"items": ctx.store.inspirations(limit.clamp(1, 200))?})),
+        Command::QueueList { status } => {
+            let st = match status.as_deref() {
+                None | Some("") | Some("all") => None,
+                Some(s) => Some(DraftStatus::parse(s).ok_or_else(|| MoltError::Invalid(format!("bad status '{s}'")))?),
+            };
+            Ok(json!({"items": ctx.store.drafts(st)?}))
+        }
+        Command::QueueAdd { kind, post_id, submolt, title, body, rationale, refs } => {
+            queue_add(ctx, &kind, post_id, submolt, title, body, rationale, refs)
+        }
+        Command::QueueEdit { id, body } => {
+            let d = ctx.store.draft(id)?;
+            if d.status != DraftStatus::Pending {
+                return Err(MoltError::Blocked("only pending drafts can be edited".into()));
+            }
+            let tmp = to_new_draft(&d, body.clone(), 1.0);
+            gate_draft(ctx, &tmp, Some(id))?;
+            ctx.store.set_body(id, &body)?;
+            ctx.store.audit("draft_edit", &format!("id={id}"))?;
+            Ok(json!({"id": id}))
+        }
+        Command::QueueApprove { id } => {
+            if ctx.killed() {
+                return Err(MoltError::Blocked("kill switch is on".into()));
+            }
+            let d = ctx.store.draft(id)?;
+            if d.status != DraftStatus::Pending {
+                return Err(MoltError::Blocked(format!("draft is {}, not pending", d.status.as_str())));
+            }
+            ctx.store.set_status(id, DraftStatus::Approved)?;
+            ctx.store.audit("draft_approve", &format!("id={id}"))?;
+            Ok(json!({"id": id, "status": "approved"}))
+        }
+        Command::QueueReject { id } => {
+            ctx.store.set_status(id, DraftStatus::Rejected)?;
+            ctx.store.audit("draft_reject", &format!("id={id}"))?;
+            Ok(json!({"id": id, "status": "rejected"}))
+        }
+        Command::Send { id } => send(ctx, id),
+        Command::Verify { id, answer } => verify(ctx, id, &answer),
+        Command::Budget => {
+            let st = ctx.budget_state()?;
+            Ok(json!({"caps": ctx.caps, "state": st, "live_sends": ctx.live_sends(), "killed": ctx.killed()}))
+        }
+        Command::Mute { name } => {
+            ctx.store.mute(&name)?;
+            ctx.store.audit("mute", &name)?;
+            Ok(json!({"mutes": ctx.store.mutes()?}))
+        }
+        Command::Unmute { name } => {
+            ctx.store.unmute(&name)?;
+            ctx.store.audit("unmute", &name)?;
+            Ok(json!({"mutes": ctx.store.mutes()?}))
+        }
+        Command::Kill { on } => {
+            ctx.store.kv_set("kill", if on { "1" } else { "0" })?;
+            ctx.store.audit("kill", if on { "on" } else { "off" })?;
+            Ok(json!({"killed": on}))
+        }
+        Command::SetLive { on } => {
+            if on && ctx.demo {
+                return Err(MoltError::Blocked("demo mode can never send live".into()));
+            }
+            if on && !ctx.demo && read_moltbook_api_key(&ctx.data_dir).is_none() {
+                return Err(MoltError::Blocked("no Moltbook API key configured".into()));
+            }
+            ctx.store.kv_set("live_sends", if on { "1" } else { "0" })?;
+            ctx.store.audit("set_live", if on { "on" } else { "off" })?;
+            Ok(json!({"live_sends": on}))
+        }
+        Command::Audit { limit } => {
+            let rows: Vec<Value> = ctx
+                .store
+                .audit_tail(limit.clamp(1, 500))?
+                .into_iter()
+                .map(|(ts, e, d)| json!({"ts": ts, "event": e, "detail": d}))
+                .collect();
+            Ok(json!({"items": rows}))
+        }
+        Command::Persona => Ok(json!({"name": ctx.persona.name, "bio": ctx.persona.bio, "topics": ctx.persona.topics, "avoid": ctx.persona.avoid})),
+        Command::Reset => {
+            ctx.store.clear_all()?;
+            Ok(json!({"cleared": true}))
+        }
+    }
+}
+
+fn post_json(p: &Post, v: &Verdict) -> Value {
+    json!({
+        "id": p.id, "title": p.title, "content": triage::truncate_chars(&p.content, 600), "author": p.author,
+        "submolt": p.submolt, "upvotes": p.upvotes, "comment_count": p.comment_count, "created_at": p.created_at,
+        "category": v.category.as_str(), "reasons": v.reasons, "topic_hits": v.topic_hits,
+    })
+}
+
+fn status(ctx: &Ctx) -> Result<Value> {
+    let drafts = ctx.store.drafts(None)?;
+    let mut by: BTreeMap<&str, usize> = BTreeMap::new();
+    for d in &drafts {
+        *by.entry(d.status.as_str()).or_default() += 1;
+    }
+    Ok(json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "persona": ctx.persona.name,
+        "demo": ctx.demo,
+        "live_sends": ctx.live_sends(),
+        "killed": ctx.killed(),
+        "api_key": if !ctx.demo && read_moltbook_api_key(&ctx.data_dir).is_some() {
+            "SET"
+        } else {
+            "unset"
+        },
+        "drafts": by,
+        "posts_stored": ctx.store.posts(10_000)?.len(),
+        "budget": ctx.budget_state()?,
+    }))
+}
+
+fn feed(ctx: &Ctx, sort: &str, limit: u32) -> Result<Value> {
+    let posts = if ctx.demo {
+        demo::demo_posts()?
+    } else {
+        client(ctx).feed(sort, limit, None).inspect_err(|e| {
+            if let MoltError::RateLimited(s) = e {
+                let _ = ctx.store.kv_set("penalty_until", &(ctx.now() + *s as i64).to_string());
+            }
+        })?
+    };
+    let cfg = triage_cfg(ctx);
+    let mutes = ctx.store.mutes()?;
+    let mut counts: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let mut items: Vec<(Post, Verdict)> = Vec::new();
+    let mut muted = 0usize;
+    for p in posts {
+        if mutes.contains(&p.author.to_lowercase()) {
+            muted += 1;
+            continue;
+        }
+        let v = triage::classify(&p, &cfg);
+        *counts.entry(v.category.as_str()).or_default() += 1;
+        items.push((p, v));
+    }
+    ctx.store.save_posts(&items)?;
+    ctx.store.audit("feed", &format!("{} items, {} muted", items.len(), muted))?;
+    let out: Vec<Value> = items.iter().map(|(p, v)| post_json(p, v)).collect();
+    Ok(json!({"total": out.len(), "muted": muted, "counts": counts, "items": out}))
+}
+
+fn inspire(ctx: &Ctx, source: &str) -> Result<Value> {
+    let items = if ctx.demo || source == "demo" {
+        demo::demo_inspirations()?
+    } else if source == "hn" {
+        sources::fetch_hn(&ctx.transport)?
+    } else if source == "notes" {
+        sources::load_notes(&ctx.data_dir.join("inspiration"))?
+    } else {
+        return Err(MoltError::Invalid(format!("unknown source '{source}' (hn|notes|demo)")));
+    };
+    ctx.store.save_inspirations(&items)?;
+    ctx.store.audit("inspire", &format!("{source}: {} items", items.len()))?;
+    Ok(json!({"source": source, "count": items.len(), "items": items}))
+}
+
+fn to_new_draft(d: &Draft, body: String, novelty: f64) -> NewDraft {
+    NewDraft {
+        kind: d.kind,
+        post_id: d.post_id.clone(),
+        submolt: d.submolt.clone(),
+        title: d.title.clone(),
+        body,
+        rationale: d.rationale.clone(),
+        refs: d.refs.clone(),
+        novelty,
+    }
+}
+
+fn has_url(s: &str) -> bool {
+    let l = s.to_lowercase();
+    l.contains("http://") || l.contains("https://") || l.contains("www.")
+}
+
+/// Every draft passes these gates before it can enter (or stay in) the queue.
+fn gate_draft(ctx: &Ctx, d: &NewDraft, editing: Option<i64>) -> Result<f64> {
+    let max_body = if d.kind == DraftKind::Comment { 2000 } else { 4000 };
+    let n = d.body.trim().chars().count();
+    if n == 0 || n > max_body {
+        return Err(MoltError::Invalid(format!("body must be 1..={max_body} chars")));
+    }
+    if d.kind == DraftKind::Post {
+        let t = d.title.as_deref().unwrap_or_default().trim();
+        if t.is_empty() || t.chars().count() > 300 {
+            return Err(MoltError::Invalid("post needs a title of 1..=300 chars".into()));
+        }
+        if d.submolt.as_deref().unwrap_or_default().is_empty() {
+            return Err(MoltError::Invalid("post needs a submolt".into()));
+        }
+    }
+    if has_url(&d.body) || has_url(d.title.as_deref().unwrap_or_default()) {
+        return Err(MoltError::Blocked("links are not allowed in drafts (v0.1)".into()));
+    }
+    // Our own words get the same filters as everyone else's, minus the topic allowlist.
+    let own_cfg = TriageConfig { topics: vec![], require_topic: false };
+    let text = format!("{}\n{}", d.title.as_deref().unwrap_or_default(), d.body);
+    let v = triage::classify_text(&text, &own_cfg);
+    if !matches!(v.category, Category::Ok | Category::LowEffort) {
+        return Err(MoltError::Blocked(format!("draft trips the {} filter: {}", v.category.as_str(), v.reasons.join("; "))));
+    }
+    if d.kind == DraftKind::Comment {
+        let pid = d.post_id.as_deref().ok_or_else(|| MoltError::Invalid("comment needs post_id".into()))?;
+        let (post, verdict) = ctx
+            .store
+            .post(pid)?
+            .ok_or_else(|| MoltError::NotFound(format!("post {pid} is not in the local feed; run feed first")))?;
+        if !verdict.is_ok() {
+            return Err(MoltError::Blocked(format!("target post is {}; we do not engage", verdict.category.as_str())));
+        }
+        if ctx.store.mutes()?.contains(&post.author.to_lowercase()) {
+            return Err(MoltError::Blocked(format!("author {} is muted", post.author)));
+        }
+    }
+    // Novelty vs our history (excluding the draft being edited) and the current feed.
+    let mut history = ctx.store.recent_bodies(50)?;
+    if let Some(id) = editing {
+        if let Ok(old) = ctx.store.draft(id) {
+            history.retain(|h| h != &old.body);
+        }
+    }
+    for (p, _) in ctx.store.posts(30)? {
+        history.push(format!("{} {}", p.title, p.content));
+    }
+    let nov = novelty::novelty(&d.body, &history);
+    if nov < novelty::MIN_NOVELTY {
+        return Err(MoltError::Blocked(format!("too similar to existing text (novelty {nov:.2} < {:.2})", novelty::MIN_NOVELTY)));
+    }
+    Ok(nov)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn queue_add(
+    ctx: &Ctx,
+    kind: &str,
+    post_id: Option<String>,
+    submolt: Option<String>,
+    title: Option<String>,
+    body: String,
+    rationale: String,
+    refs: Vec<String>,
+) -> Result<Value> {
+    let kind = DraftKind::parse(kind).ok_or_else(|| MoltError::Invalid("kind must be comment|post".into()))?;
+    let mut nd = NewDraft { kind, post_id, submolt, title, body, rationale, refs, novelty: 1.0 };
+    nd.novelty = gate_draft(ctx, &nd, None)?;
+    let id = ctx.store.add_draft(&nd)?;
+    ctx.store.audit("draft_add", &format!("id={id} kind={}", kind.as_str()))?;
+    Ok(json!({"id": id, "status": "pending", "novelty": nd.novelty}))
+}
+
+fn send(ctx: &Ctx, id: i64) -> Result<Value> {
+    if ctx.killed() {
+        return Err(MoltError::Blocked("kill switch is on".into()));
+    }
+    let d = ctx.store.draft(id)?;
+    if d.status != DraftStatus::Approved {
+        return Err(MoltError::Blocked(format!("draft is {}; only approved drafts can be sent", d.status.as_str())));
+    }
+    let st = ctx.budget_state()?;
+    budget::check(d.kind, &st).map_err(MoltError::Blocked)?;
+    if !ctx.live_sends() {
+        ctx.store.audit("send_dry_run", &format!("id={id}"))?;
+        return Ok(json!({"dry_run": true, "would_send": {"kind": d.kind.as_str(), "post_id": d.post_id, "submolt": d.submolt, "title": d.title, "body": d.body}, "budget": st}));
+    }
+    let c = client(ctx);
+    let target = d.post_id.clone().or_else(|| d.submolt.clone()).unwrap_or_default();
+    let res = match d.kind {
+        DraftKind::Comment => c.comment(d.post_id.as_deref().unwrap_or_default(), &d.body, None),
+        DraftKind::Post => c.post(d.submolt.as_deref().unwrap_or_default(), d.title.as_deref().unwrap_or_default(), &d.body),
+    };
+    match res {
+        Ok(SendOutcome::Published { id: remote }) => {
+            ctx.store.set_status(id, DraftStatus::Sent)?;
+            ctx.store.record_sent(ctx.now(), d.kind, &target, id)?;
+            ctx.store.audit("sent", &format!("id={id} remote={remote}"))?;
+            Ok(json!({"sent": true, "remote_id": remote}))
+        }
+        Ok(SendOutcome::NeedsVerification { id: remote, code, challenge, expires_at }) => {
+            ctx.store.set_verification(id, &code, &challenge)?;
+            ctx.store.record_sent(ctx.now(), d.kind, &target, id)?;
+            ctx.store.audit("needs_verification", &format!("id={id} remote={remote}"))?;
+            Ok(json!({"sent": false, "needs_verification": true, "challenge_text": challenge, "expires_at": expires_at, "note": "Solve it yourself, then run verify. moltcraft never solves challenges."}))
+        }
+        Err(MoltError::RateLimited(s)) => {
+            ctx.store.kv_set("penalty_until", &(ctx.now() + s as i64).to_string())?;
+            ctx.store.audit("rate_limited", &format!("{s}s"))?;
+            Err(MoltError::RateLimited(s))
+        }
+        Err(e) => {
+            ctx.store.audit("send_failed", &e.to_string())?;
+            Err(e)
+        }
+    }
+}
+
+fn verify(ctx: &Ctx, id: i64, answer: &str) -> Result<Value> {
+    let d = ctx.store.draft(id)?;
+    if d.status != DraftStatus::PendingVerification {
+        return Err(MoltError::Blocked("draft is not awaiting verification".into()));
+    }
+    if !ctx.live_sends() {
+        return Err(MoltError::Blocked("live sends are off".into()));
+    }
+    let code = d.verification_code.ok_or_else(|| MoltError::NotFound("verification code".into()))?;
+    client(ctx).submit_verification(&code, answer.trim())?;
+    ctx.store.set_status(id, DraftStatus::Sent)?;
+    ctx.store.audit("verified", &format!("id={id}"))?;
+    Ok(json!({"id": id, "status": "sent"}))
+}
