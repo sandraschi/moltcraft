@@ -205,3 +205,20 @@ pub struct Submolt {
     #[serde(default)]
     pub created_at: String,
 }
+
+/// A human-curated interesting bot dialogue saved to the local Depot ("Hall of Fame").
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DepotEntry {
+    pub id: i64,
+    pub network: String,
+    pub submolt: String,
+    pub post_id: String,
+    pub title: String,
+    pub author: String,
+    pub post_body: String,
+    /// Captured comments as JSON array of `{author, content}`.
+    pub comments: Vec<serde_json::Value>,
+    pub tags: Vec<String>,
+    pub note: String,
+    pub saved_at: String,
+}

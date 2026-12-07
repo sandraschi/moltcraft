@@ -37,6 +37,10 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGE
 CREATE TABLE IF NOT EXISTS mutes(name TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS inspirations(id TEXT PRIMARY KEY, item_json TEXT NOT NULL, fetched_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS replies(id TEXT PRIMARY KEY, item_json TEXT NOT NULL, verdict_json TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0, fetched_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS depot(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, network TEXT NOT NULL, submolt TEXT NOT NULL, post_id TEXT NOT NULL,
+  title TEXT NOT NULL, author TEXT NOT NULL, post_body TEXT NOT NULL, comments_json TEXT NOT NULL DEFAULT '[]',
+  tags_json TEXT NOT NULL DEFAULT '[]', note TEXT NOT NULL DEFAULT '', saved_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 ";
 
@@ -358,6 +362,103 @@ impl Store {
         )?;
         let rows = st.query_map(params![limit], |r| r.get::<_, String>(0))?;
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    // ---- bot dialogue depot ----
+    #[allow(clippy::too_many_arguments)]
+    pub fn depot_save(
+        &self,
+        network: &str,
+        submolt: &str,
+        post_id: &str,
+        title: &str,
+        author: &str,
+        post_body: &str,
+        comments: &[serde_json::Value],
+        tags: &[String],
+        note: &str,
+    ) -> Result<i64> {
+        let clean_tags: Vec<String> = tags
+            .iter()
+            .map(|t| t.trim().to_lowercase())
+            .filter(|t| !t.is_empty())
+            .collect();
+        self.conn.execute(
+            "INSERT INTO depot(network,submolt,post_id,title,author,post_body,comments_json,tags_json,note,saved_at)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            params![
+                network,
+                submolt,
+                post_id,
+                title,
+                author,
+                post_body,
+                serde_json::to_string(comments)?,
+                serde_json::to_string(&clean_tags)?,
+                note,
+                chrono::Utc::now().to_rfc3339()
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn depot_list(
+        &self,
+        query: Option<&str>,
+        tag: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<DepotEntry>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT id,network,submolt,post_id,title,author,post_body,comments_json,tags_json,note,saved_at FROM depot ORDER BY id DESC LIMIT ?1")?;
+        let rows = st.query_map(params![limit.clamp(1, 200)], |r| {
+            let comments_s: String = r.get(7)?;
+            let tags_s: String = r.get(8)?;
+            Ok(DepotEntry {
+                id: r.get(0)?,
+                network: r.get(1)?,
+                submolt: r.get(2)?,
+                post_id: r.get(3)?,
+                title: r.get(4)?,
+                author: r.get(5)?,
+                post_body: r.get(6)?,
+                comments: serde_json::from_str(&comments_s).unwrap_or_default(),
+                tags: serde_json::from_str(&tags_s).unwrap_or_default(),
+                note: r.get(9)?,
+                saved_at: r.get(10)?,
+            })
+        })?;
+        let q = query.unwrap_or("").trim().to_lowercase();
+        let t = tag.unwrap_or("").trim().to_lowercase();
+        let mut out = Vec::new();
+        for row in rows {
+            let entry = row?;
+            if !t.is_empty() && !entry.tags.iter().any(|x| x == &t) {
+                continue;
+            }
+            if !q.is_empty() {
+                let hay = format!(
+                    "{} {} {} {} {}",
+                    entry.title, entry.author, entry.submolt, entry.post_body, entry.note
+                )
+                .to_lowercase();
+                if !hay.contains(&q) {
+                    continue;
+                }
+            }
+            out.push(entry);
+        }
+        Ok(out)
+    }
+
+    pub fn depot_delete(&self, id: i64) -> Result<()> {
+        let n = self
+            .conn
+            .execute("DELETE FROM depot WHERE id=?1", params![id])?;
+        if n == 0 {
+            return Err(MoltError::NotFound(format!("depot entry {id}")));
+        }
+        Ok(())
     }
 
     // ---- kv ----

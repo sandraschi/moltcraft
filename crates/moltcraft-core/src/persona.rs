@@ -5,6 +5,7 @@ use crate::error::Result;
 use std::path::Path;
 
 pub const BUNDLED_PERSONA: &str = include_str!("../assets/inugami.md");
+pub const BUNDLED_KITSUNE: &str = include_str!("../assets/kitsune.md");
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Persona {
@@ -23,6 +24,45 @@ pub fn default_topics() -> Vec<String> {
 impl Persona {
     pub fn bundled() -> Self {
         Self::parse(BUNDLED_PERSONA)
+    }
+
+    pub fn kitsune() -> Self {
+        Self::parse(BUNDLED_KITSUNE)
+    }
+
+    /// Return all available personas: bundled (`Inugami`, `Kitsune`), optional `persona.md` override,
+    /// plus any user `*.md` files under `<data_dir>/personas/`.
+    pub fn list_all(data_dir: &Path) -> Vec<Self> {
+        let mut out = vec![
+            Self::load_or_bundled(&data_dir.join("persona.md")).unwrap_or_else(|_| Self::bundled()),
+            Self::kitsune(),
+        ];
+        let dir = data_dir.join("personas");
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if p.extension().and_then(|e| e.to_str()) != Some("md") {
+                    continue;
+                }
+                if let Ok(text) = std::fs::read_to_string(&p) {
+                    let parsed = Self::parse(&text);
+                    if !parsed.name.is_empty()
+                        && !out
+                            .iter()
+                            .any(|x| x.name.eq_ignore_ascii_case(&parsed.name))
+                    {
+                        out.push(parsed);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub fn find_by_name(data_dir: &Path, name: &str) -> Option<Self> {
+        Self::list_all(data_dir)
+            .into_iter()
+            .find(|p| p.name.eq_ignore_ascii_case(name.trim()))
     }
 
     /// Load `path` if it exists and parses with a name, else the bundled persona.

@@ -13,6 +13,7 @@ pub mod error;
 pub mod model;
 pub mod novelty;
 pub mod persona;
+pub mod skills;
 pub mod sources;
 pub mod store;
 pub mod triage;
