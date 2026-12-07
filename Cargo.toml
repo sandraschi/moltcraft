@@ -20,6 +20,10 @@ thiserror = "2.0"
 chrono = { version = "0.4", features = ["serde"] }
 rusqlite = { version = "0.41", features = ["bundled"] }
 ureq = { version = "2", features = ["json"] }
+tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+k256 = { version = "0.13", features = ["schnorr", "std"] }
+sha2 = "0.10"
+hex = "0.4"
 clap = { version = "4.5", features = ["derive"] }
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "wgpu", "wayland", "x11"] }
 egui = "0.37"

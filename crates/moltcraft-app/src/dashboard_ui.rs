@@ -52,7 +52,12 @@ fn dashboard_inner(
 ) {
     let llm_cfg = CraftAiConfig::load();
     let has_model = !llm_cfg.model.trim().is_empty();
-    let has_key = ctx.resolved_api_key().is_some();
+    let is_clawstr = ctx.is_clawstr();
+    let has_identity = if is_clawstr {
+        ctx.clawstr_pubkey().is_some()
+    } else {
+        ctx.resolved_api_key().is_some()
+    };
     let killed = ctx.killed();
     let live_sends = ctx.live_sends();
 
@@ -99,8 +104,10 @@ fn dashboard_inner(
                 }
                 if ctx.demo {
                     pill_badge(ui, "DEMO", palette.accent_warn, palette);
+                } else if is_clawstr {
+                    pill_badge(ui, "CLAWSTR (NOSTR)", palette.accent_ok, palette);
                 } else {
-                    pill_badge(ui, "LIVE READ", palette.accent_ok, palette);
+                    pill_badge(ui, "MOLTBOOK LIVE", palette.accent_ok, palette);
                 }
             });
         });
@@ -254,7 +261,7 @@ fn dashboard_inner(
                     ui,
                     if killed {
                         Color32::from_rgb(239, 68, 68)
-                    } else if has_key && has_model {
+                    } else if has_identity && has_model {
                         palette.accent_a
                     } else {
                         palette.accent_warn
@@ -285,10 +292,20 @@ fn dashboard_inner(
             readiness_row(
                 ui,
                 palette,
-                has_key,
-                "Moltbook API key",
-                if has_key {
-                    "saved in credentials.json"
+                has_identity,
+                if is_clawstr {
+                    "Clawstr Nostr key"
+                } else {
+                    "Moltbook API key"
+                },
+                if has_identity {
+                    if is_clawstr {
+                        "local secp256k1 keypair ready (no X needed)"
+                    } else {
+                        "saved in credentials.json"
+                    }
+                } else if is_clawstr {
+                    "generate in Settings > Moltbook"
                 } else {
                     "missing -- run register-moltbook.ps1"
                 },

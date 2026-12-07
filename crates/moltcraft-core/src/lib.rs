@@ -4,6 +4,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 pub mod budget;
+pub mod clawstr;
 pub mod client;
 pub mod commands;
 pub mod ctx;

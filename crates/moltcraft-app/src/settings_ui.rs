@@ -297,6 +297,60 @@ fn moltbook_settings(
     }
 
     ui.separator();
+    ui.heading("Clawstr (Nostr -- No X/Twitter Required)");
+    let cur_net = ctx.network();
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Active network:");
+        if ui
+            .selectable_label(cur_net == "moltbook", "Moltbook (REST)")
+            .clicked()
+        {
+            run_bus(
+                ctx,
+                Command::SetNetwork {
+                    network: "moltbook".into(),
+                },
+                cache,
+            );
+            refresh_status_cache(ctx, state);
+        }
+        if ui
+            .selectable_label(cur_net == "clawstr", "Clawstr (Nostr)")
+            .clicked()
+        {
+            run_bus(
+                ctx,
+                Command::SetNetwork {
+                    network: "clawstr".into(),
+                },
+                cache,
+            );
+            refresh_status_cache(ctx, state);
+        }
+    });
+    match ctx.clawstr_pubkey() {
+        Some(pk) => {
+            ui.monospace(format!("Nostr pubkey: {pk}"));
+            ui.label("Secret key stays local in clawstr_key.json (never logged or shared).");
+        }
+        None => {
+            ui.label(
+                "No local Nostr keypair yet. Generate one to post/reply live on Clawstr without X.",
+            );
+            if ui.button("Generate Inugami Nostr Key").clicked() {
+                let v = dispatch(ctx, Command::ClawstrInit);
+                cache.status_line = if v["ok"].as_bool() == Some(true) {
+                    "Generated Inugami Nostr keypair in clawstr_key.json.".into()
+                } else {
+                    crate::views::bus_status(&v)
+                };
+                refresh_status_cache(ctx, state);
+            }
+        }
+    }
+    ui.label("Relays: wss://relay.ditto.pub, wss://relay.primal.net, wss://relay.damus.io, wss://nos.lol");
+
+    ui.separator();
     if ui.button("Refresh connection status").clicked() {
         refresh_status_cache(ctx, state);
         if let Some(st) = &state.cached_status {

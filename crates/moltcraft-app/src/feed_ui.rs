@@ -94,7 +94,7 @@ impl FeedUiState {
         if self.loading_submolts {
             return;
         }
-        if ctx.demo {
+        if ctx.demo || ctx.is_clawstr() {
             let v = moltcraft_core::dispatch(ctx, Command::Submolts { limit: 100 });
             self.submolts = v["items"].as_array().cloned().unwrap_or_default();
             self.submolts_loaded = true;
@@ -158,13 +158,18 @@ impl FeedUiState {
         let (tx, rx) = mpsc::channel();
         self.comments_rx = Some(rx);
         self.loading_comments_for = Some(pid.clone());
+        let use_clawstr = ctx.is_clawstr();
         std::thread::spawn(move || {
-            let client = MoltbookClient::new(UreqTransport, None);
             let reply_cfg = TriageConfig {
                 topics: vec![],
                 require_topic: false,
             };
-            let val = match client.post_comments(&pid, "best", 35) {
+            let fetched = if use_clawstr {
+                moltcraft_core::clawstr::fetch_comments(&pid, 35)
+            } else {
+                MoltbookClient::new(UreqTransport, None).post_comments(&pid, "best", 35)
+            };
+            let val = match fetched {
                 Ok(comments) => {
                     let items: Vec<Value> = comments
                         .iter()
@@ -239,6 +244,28 @@ pub fn feed_view(
             } else {
                 pill_badge(ui, "LIVE", palette.accent_ok, palette);
             }
+            let cur_net = ctx.network();
+            egui::ComboBox::from_id_salt("feed_network_select")
+                .width(96.0)
+                .selected_text(if cur_net == "clawstr" {
+                    "Clawstr"
+                } else {
+                    "Moltbook"
+                })
+                .show_ui(ui, |ui| {
+                    for (id, lbl) in [("moltbook", "Moltbook"), ("clawstr", "Clawstr (Nostr)")] {
+                        if ui.selectable_label(cur_net == id, lbl).clicked() && cur_net != id {
+                            let _ = moltcraft_core::dispatch(
+                                ctx,
+                                Command::SetNetwork { network: id.into() },
+                            );
+                            state.selected_submolt = None;
+                            state.submolts_loaded = false;
+                            state.comments_cache.clear();
+                            trigger_refresh = true;
+                        }
+                    }
+                });
             ui.separator();
 
             let current_sort = state.sort_value().to_string();

@@ -44,14 +44,26 @@ pub fn read_moltbook_api_key(dir: &Path) -> Option<String> {
 impl Ctx {
     pub fn open(data_dir: PathBuf, demo: bool) -> Result<Self> {
         std::fs::create_dir_all(&data_dir)?;
-        let store = Store::open(&data_dir.join(if demo { "moltcraft-demo.sqlite3" } else { "moltcraft.sqlite3" }))?;
+        let store = Store::open(&data_dir.join(if demo {
+            "moltcraft-demo.sqlite3"
+        } else {
+            "moltcraft.sqlite3"
+        }))?;
         let persona = Persona::load_or_bundled(&data_dir.join("persona.md"))?;
         let api_key = if demo {
             None
         } else {
             read_moltbook_api_key(&data_dir)
         };
-        Ok(Self { store, data_dir, caps: Caps::default(), persona, transport: Box::new(UreqTransport), api_key, demo })
+        Ok(Self {
+            store,
+            data_dir,
+            caps: Caps::default(),
+            persona,
+            transport: Box::new(UreqTransport),
+            api_key,
+            demo,
+        })
     }
 
     pub fn in_memory(demo: bool) -> Result<Self> {
@@ -99,7 +111,29 @@ impl Ctx {
     }
 
     pub fn budget_state(&self) -> Result<BudgetState> {
-        Ok(budget::state(&self.caps, &self.store.sent_records()?, self.now(), self.penalty_until()))
+        Ok(budget::state(
+            &self.caps,
+            &self.store.sent_records()?,
+            self.now(),
+            self.penalty_until(),
+        ))
+    }
+
+    /// Active social network backend: `"moltbook"` (default) or `"clawstr"` (Nostr).
+    pub fn network(&self) -> String {
+        match self.store.kv_get("network").ok().flatten().as_deref() {
+            Some("clawstr") => "clawstr".into(),
+            _ => "moltbook".into(),
+        }
+    }
+
+    pub fn is_clawstr(&self) -> bool {
+        self.network() == "clawstr"
+    }
+
+    /// Clawstr Nostr public key hex if generated (never returns the secret key).
+    pub fn clawstr_pubkey(&self) -> Option<String> {
+        crate::clawstr::load_pubkey(&self.data_dir)
     }
 
     /// Configured submolt allowlist (empty = global feed). Stored as comma-separated lowercase names.

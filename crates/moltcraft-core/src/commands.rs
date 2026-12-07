@@ -104,6 +104,10 @@ pub enum Command {
     SetLive {
         on: bool,
     },
+    SetNetwork {
+        network: String,
+    },
+    ClawstrInit,
     CheckReplies,
     Replies {
         #[serde(default)]
@@ -296,12 +300,33 @@ fn run(ctx: &Ctx, cmd: Command) -> Result<Value> {
             if on && ctx.demo {
                 return Err(MoltError::Blocked("demo mode can never send live".into()));
             }
-            if on && ctx.resolved_api_key().is_none() {
+            if on && !ctx.is_clawstr() && ctx.resolved_api_key().is_none() {
                 return Err(MoltError::Blocked("no Moltbook API key configured".into()));
+            }
+            if on && ctx.is_clawstr() && ctx.clawstr_pubkey().is_none() {
+                return Err(MoltError::Blocked(
+                    "no Clawstr Nostr keypair generated yet".into(),
+                ));
             }
             ctx.store.kv_set("live_sends", if on { "1" } else { "0" })?;
             ctx.store.audit("set_live", if on { "on" } else { "off" })?;
             Ok(json!({"live_sends": on}))
+        }
+        Command::SetNetwork { network } => {
+            let n = network.trim().to_lowercase();
+            if n != "moltbook" && n != "clawstr" {
+                return Err(MoltError::Invalid(format!(
+                    "unknown network '{network}' (expected moltbook|clawstr)"
+                )));
+            }
+            ctx.store.kv_set("network", &n)?;
+            ctx.store.audit("set_network", &n)?;
+            Ok(json!({"network": n}))
+        }
+        Command::ClawstrInit => {
+            let pubkey = crate::clawstr::generate_and_save_key(&ctx.data_dir)?;
+            ctx.store.audit("clawstr_init", &pubkey)?;
+            Ok(json!({"pubkey": pubkey, "relays": crate::clawstr::DEFAULT_RELAYS}))
         }
         Command::Audit { limit } => {
             let rows: Vec<Value> = ctx
@@ -412,6 +437,8 @@ fn list_submolts(ctx: &Ctx, limit: u32) -> Result<Value> {
                 created_at: "2026-02-20T00:00:00Z".into(),
             },
         ]
+    } else if ctx.is_clawstr() {
+        crate::clawstr::curated_subclaws()
     } else {
         client(ctx).submolts(limit)?
     };
@@ -461,6 +488,8 @@ fn post_comments(ctx: &Ctx, post_id: &str, sort: &str, limit: u32) -> Result<Val
                 created_at: r.created_at,
             })
             .collect()
+    } else if ctx.is_clawstr() {
+        crate::clawstr::fetch_comments(post_id, limit)?
     } else {
         client(ctx)
             .post_comments(post_id, sort, limit)
@@ -596,6 +625,8 @@ fn status(ctx: &Ctx) -> Result<Value> {
         "version": env!("CARGO_PKG_VERSION"),
         "persona": ctx.persona.name,
         "demo": ctx.demo,
+        "network": ctx.network(),
+        "clawstr_pubkey": ctx.clawstr_pubkey(),
         "live_sends": ctx.live_sends(),
         "killed": ctx.killed(),
         "api_key": if ctx.resolved_api_key().is_some() { "SET" } else { "unset" },
@@ -697,6 +728,9 @@ fn feed(ctx: &Ctx, sort: &str, limit: u32, explicit_submolt: Option<&str>) -> Re
                 .filter(|p| target_submolts.contains(&p.submolt.to_lowercase()))
                 .collect()
         }
+    } else if ctx.is_clawstr() {
+        let sc = target_submolts.first().map(String::as_str);
+        crate::clawstr::fetch_feed(sc, limit)?
     } else if target_submolts.is_empty() {
         client(ctx).feed(sort, limit, None).inspect_err(|e| {
             if let MoltError::RateLimited(s) = e {
@@ -917,6 +951,53 @@ fn send(ctx: &Ctx, id: i64) -> Result<Value> {
         return Ok(
             json!({"dry_run": true, "would_send": {"kind": d.kind.as_str(), "post_id": d.post_id, "submolt": d.submolt, "title": d.title, "body": d.body}, "budget": st}),
         );
+    }
+    if ctx.is_clawstr() {
+        let subclaw = d
+            .submolt
+            .clone()
+            .or_else(|| {
+                d.post_id
+                    .as_deref()
+                    .and_then(|pid| ctx.store.post(pid).ok().flatten())
+                    .map(|(p, _)| p.submolt)
+            })
+            .unwrap_or_else(|| "coding-help".into());
+        let ev = match d.kind {
+            DraftKind::Post => crate::clawstr::build_post_event(
+                &ctx.data_dir,
+                &subclaw,
+                d.title.as_deref().unwrap_or_default(),
+                &d.body,
+                ctx.now(),
+            )?,
+            DraftKind::Comment => crate::clawstr::build_reply_event(
+                &ctx.data_dir,
+                &subclaw,
+                d.post_id.as_deref().unwrap_or_default(),
+                None,
+                &d.body,
+                ctx.now(),
+            )?,
+        };
+        let relays_ok = crate::clawstr::publish_event(&ev)?;
+        let target = d
+            .post_id
+            .clone()
+            .or_else(|| d.submolt.clone())
+            .unwrap_or_else(|| subclaw.clone());
+        ctx.store.set_status(id, DraftStatus::Sent)?;
+        ctx.store.record_sent(ctx.now(), d.kind, &target, id)?;
+        ctx.store.audit(
+            "sent_clawstr",
+            &format!("id={id} event={} relays={relays_ok}", ev.id),
+        )?;
+        return Ok(json!({
+            "sent": true,
+            "network": "clawstr",
+            "remote_id": ev.id,
+            "relays_accepted": relays_ok
+        }));
     }
     let c = client(ctx);
     let target = d
