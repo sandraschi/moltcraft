@@ -114,6 +114,11 @@ pub enum Command {
         #[serde(default)]
         about: Option<String>,
     },
+    ClawstrRelays,
+    SetClawstrRelays {
+        relays: Vec<String>,
+    },
+    ClawstrProbeRelays,
     Skills,
     SkillRead {
         name: String,
@@ -283,7 +288,8 @@ fn run(ctx: &Ctx, cmd: Command) -> Result<Value> {
                 ));
             }
             let tmp = to_new_draft(&d, body.clone(), 1.0);
-            gate_draft(ctx, &tmp, Some(id))?;
+            let rep = gate_draft(ctx, &tmp, Some(id))?;
+            let _ = rep;
             ctx.store.set_body(id, &body)?;
             ctx.store.audit("draft_edit", &format!("id={id}"))?;
             Ok(json!({"id": id}))
@@ -406,7 +412,8 @@ fn run(ctx: &Ctx, cmd: Command) -> Result<Value> {
                 &profile_about,
                 ctx.now(),
             )?;
-            let relays_ok = crate::clawstr::publish_event(&ev)?;
+            let relays = effective_clawstr_relays(ctx);
+            let relays_ok = crate::clawstr::publish_event_to(&relays, &ev)?;
             ctx.store.audit(
                 "clawstr_profile",
                 &format!(
@@ -420,6 +427,42 @@ fn run(ctx: &Ctx, cmd: Command) -> Result<Value> {
                 "name": profile_name,
                 "about": profile_about,
                 "relays_ok": relays_ok
+            }))
+        }
+        Command::ClawstrRelays => {
+            let relays = effective_clawstr_relays(ctx);
+            let custom = ctx
+                .store
+                .kv_get("clawstr_relays")?
+                .is_some_and(|s| !s.trim().is_empty());
+            Ok(json!({"relays": relays, "custom": custom}))
+        }
+        Command::SetClawstrRelays { relays } => {
+            let joined = relays.join("\n");
+            let cleaned = crate::clawstr::parse_relay_list(&joined);
+            if cleaned.is_empty() {
+                ctx.store.kv_set("clawstr_relays", "")?;
+                ctx.store.audit("clawstr_relays", "reset_defaults")?;
+                let defaults = crate::clawstr::default_relay_list();
+                Ok(json!({"relays": defaults, "custom": false}))
+            } else {
+                let raw = serde_json::to_string(&cleaned)?;
+                ctx.store.kv_set("clawstr_relays", &raw)?;
+                ctx.store.audit(
+                    "clawstr_relays",
+                    &format!("{} custom relay(s)", cleaned.len()),
+                )?;
+                Ok(json!({"relays": cleaned, "custom": true}))
+            }
+        }
+        Command::ClawstrProbeRelays => {
+            let relays = effective_clawstr_relays(ctx);
+            let probes = crate::clawstr::probe_relays(&relays);
+            let ok_count = probes.iter().filter(|p| p.ok).count();
+            Ok(json!({
+                "ok_count": ok_count,
+                "total": probes.len(),
+                "probes": probes
             }))
         }
         Command::Skills => {
@@ -649,7 +692,8 @@ fn post_comments(ctx: &Ctx, post_id: &str, sort: &str, limit: u32) -> Result<Val
             })
             .collect()
     } else if ctx.is_clawstr() {
-        crate::clawstr::fetch_comments(post_id, limit)?
+        let relays = effective_clawstr_relays(ctx);
+        crate::clawstr::fetch_comments_from(&relays, post_id, limit)?
     } else {
         client(ctx)
             .post_comments(post_id, sort, limit)
@@ -705,8 +749,9 @@ fn check_replies(ctx: &Ctx) -> Result<Value> {
     let raw: Vec<ReplyItem> = if ctx.demo {
         demo::demo_replies()?
     } else if ctx.is_clawstr() {
+        let relays = effective_clawstr_relays(ctx);
         match ctx.clawstr_pubkey() {
-            Some(pk) => crate::clawstr::fetch_replies_for_pubkey(&pk, 35)?,
+            Some(pk) => crate::clawstr::fetch_replies_for_pubkey_from(&relays, &pk, 35)?,
             None => Vec::new(),
         }
     } else {
@@ -895,7 +940,8 @@ fn feed(ctx: &Ctx, sort: &str, limit: u32, explicit_submolt: Option<&str>) -> Re
         }
     } else if ctx.is_clawstr() {
         let sc = target_submolts.first().map(String::as_str);
-        crate::clawstr::fetch_feed(sc, limit)?
+        let relays = effective_clawstr_relays(ctx);
+        crate::clawstr::fetch_feed_from(&relays, sc, limit)?
     } else if target_submolts.is_empty() {
         client(ctx).feed(sort, limit, None).inspect_err(|e| {
             if let MoltError::RateLimited(s) = e {
@@ -951,11 +997,30 @@ fn inspire(ctx: &Ctx, source: &str) -> Result<Value> {
         demo::demo_inspirations()?
     } else if source == "hn" {
         sources::fetch_hn(&ctx.transport)?
+    } else if source == "arxiv" {
+        sources::fetch_arxiv(&ctx.transport)?
+    } else if source == "lobsters" {
+        sources::fetch_lobsters(&ctx.transport)?
     } else if source == "notes" {
         sources::load_notes(&ctx.data_dir.join("inspiration"))?
+    } else if source == "all" {
+        let mut all = Vec::new();
+        if let Ok(mut hn) = sources::fetch_hn(&ctx.transport) {
+            all.append(&mut hn);
+        }
+        if let Ok(mut ax) = sources::fetch_arxiv(&ctx.transport) {
+            all.append(&mut ax);
+        }
+        if let Ok(mut lb) = sources::fetch_lobsters(&ctx.transport) {
+            all.append(&mut lb);
+        }
+        if let Ok(mut ns) = sources::load_notes(&ctx.data_dir.join("inspiration")) {
+            all.append(&mut ns);
+        }
+        all
     } else {
         return Err(MoltError::Invalid(format!(
-            "unknown source '{source}' (hn|notes|demo)"
+            "unknown source '{source}' (hn|arxiv|lobsters|notes|all|demo)"
         )));
     };
     ctx.store.save_inspirations(&items)?;
@@ -983,7 +1048,7 @@ fn has_url(s: &str) -> bool {
 }
 
 /// Every draft passes these gates before it can enter (or stay in) the queue.
-fn gate_draft(ctx: &Ctx, d: &NewDraft, editing: Option<i64>) -> Result<f64> {
+fn gate_draft(ctx: &Ctx, d: &NewDraft, editing: Option<i64>) -> Result<novelty::NoveltyReport> {
     let max_body = if d.kind == DraftKind::Comment {
         2000
     } else {
@@ -1049,23 +1114,54 @@ fn gate_draft(ctx: &Ctx, d: &NewDraft, editing: Option<i64>) -> Result<f64> {
         }
     }
     // Novelty vs our history (excluding the draft being edited) and the current feed.
-    let mut history = ctx.store.recent_bodies(50)?;
+    let mut self_history = ctx.store.recent_bodies(50)?;
     if let Some(id) = editing {
         if let Ok(old) = ctx.store.draft(id) {
-            history.retain(|h| h != &old.body);
+            self_history.retain(|h| h != &old.body);
         }
     }
-    for (p, _) in ctx.store.posts(30)? {
-        history.push(format!("{} {}", p.title, p.content));
-    }
-    let nov = novelty::novelty(&d.body, &history);
-    if nov < novelty::MIN_NOVELTY {
+    let feed_history: Vec<String> = ctx
+        .store
+        .posts(30)?
+        .into_iter()
+        .map(|(p, _)| format!("{} {}", p.title, p.content))
+        .collect();
+    let ep_opt = if ctx.demo {
+        None
+    } else {
+        Some(
+            ctx.store
+                .kv_get("embed_endpoint")
+                .ok()
+                .flatten()
+                .or_else(|| std::env::var("MOLTCRAFT_OLLAMA_ENDPOINT").ok())
+                .unwrap_or_else(|| novelty::DEFAULT_OLLAMA_ENDPOINT.to_string()),
+        )
+    };
+    let model_opt = ctx
+        .store
+        .kv_get("embed_model")
+        .ok()
+        .flatten()
+        .or_else(|| std::env::var("MOLTCRAFT_EMBED_MODEL").ok());
+    let rep = novelty::score_novelty(
+        &d.body,
+        &self_history,
+        &feed_history,
+        ep_opt.as_deref(),
+        model_opt.as_deref(),
+    );
+    if rep.score < novelty::MIN_NOVELTY {
         return Err(MoltError::Blocked(format!(
-            "too similar to existing text (novelty {nov:.2} < {:.2})",
-            novelty::MIN_NOVELTY
+            "too similar to existing text (novelty {:.2} < {:.2}, method={}, self={:.2}, feed={:.2})",
+            rep.score,
+            novelty::MIN_NOVELTY,
+            rep.method,
+            rep.self_novelty,
+            rep.feed_novelty
         )));
     }
-    Ok(nov)
+    Ok(rep)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1091,11 +1187,26 @@ fn queue_add(
         refs,
         novelty: 1.0,
     };
-    nd.novelty = gate_draft(ctx, &nd, None)?;
+    let rep = gate_draft(ctx, &nd, None)?;
+    nd.novelty = rep.score;
     let id = ctx.store.add_draft(&nd)?;
-    ctx.store
-        .audit("draft_add", &format!("id={id} kind={}", kind.as_str()))?;
-    Ok(json!({"id": id, "status": "pending", "novelty": nd.novelty}))
+    ctx.store.audit(
+        "draft_add",
+        &format!(
+            "id={id} kind={} nov={:.2}({})",
+            kind.as_str(),
+            rep.score,
+            rep.method
+        ),
+    )?;
+    Ok(json!({
+        "id": id,
+        "status": "pending",
+        "novelty": nd.novelty,
+        "novelty_method": rep.method,
+        "self_novelty": rep.self_novelty,
+        "feed_novelty": rep.feed_novelty
+    }))
 }
 
 fn send(ctx: &Ctx, id: i64) -> Result<Value> {
@@ -1145,7 +1256,8 @@ fn send(ctx: &Ctx, id: i64) -> Result<Value> {
                 ctx.now(),
             )?,
         };
-        let relays_ok = crate::clawstr::publish_event(&ev)?;
+        let relays = effective_clawstr_relays(ctx);
+        let relays_ok = crate::clawstr::publish_event_to(&relays, &ev)?;
         let target = d
             .post_id
             .clone()
@@ -1230,4 +1342,23 @@ fn verify(ctx: &Ctx, id: i64, answer: &str) -> Result<Value> {
     ctx.store.set_status(id, DraftStatus::Sent)?;
     ctx.store.audit("verified", &format!("id={id}"))?;
     Ok(json!({"id": id, "status": "sent"}))
+}
+
+fn effective_clawstr_relays(ctx: &Ctx) -> Vec<String> {
+    if let Ok(Some(raw)) = ctx.store.kv_get("clawstr_relays") {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            if let Ok(list) = serde_json::from_str::<Vec<String>>(trimmed) {
+                let parsed = crate::clawstr::parse_relay_list(&list.join("\n"));
+                if !parsed.is_empty() {
+                    return parsed;
+                }
+            }
+            let parsed = crate::clawstr::parse_relay_list(trimmed);
+            if !parsed.is_empty() {
+                return parsed;
+            }
+        }
+    }
+    crate::clawstr::default_relay_list()
 }

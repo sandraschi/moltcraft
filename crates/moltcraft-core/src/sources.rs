@@ -11,6 +11,9 @@ use std::path::Path;
 
 pub const HN_FRONT_PAGE_URL: &str =
     "https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=30";
+pub const ARXIV_API_URL: &str =
+    "https://export.arxiv.org/api/query?search_query=cat:cs.MA+OR+cat:cs.SE+OR+cat:cs.AI&sortBy=submittedDate&sortOrder=descending&max_results=20";
+pub const LOBSTERS_HOTTEST_URL: &str = "https://lobste.rs/hottest.json";
 
 fn domain_of(url: &str) -> Option<String> {
     let rest = url.split("://").nth(1)?;
@@ -58,6 +61,127 @@ pub fn fetch_hn<T: Transport>(t: &T) -> Result<Vec<Inspiration>> {
     }
     let v: Value = serde_json::from_str(&r.body)?;
     Ok(parse_hn_algolia(&v))
+}
+
+fn xml_tag_text(block: &str, tag: &str) -> Option<String> {
+    let open = format!("<{tag}");
+    let start = block.find(&open)?;
+    let after_open = &block[start + open.len()..];
+    let gt = after_open.find('>')?;
+    let body = &after_open[gt + 1..];
+    let close = format!("</{tag}>");
+    let end = body.find(&close)?;
+    let raw = &body[..end];
+    let collapsed = raw
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if collapsed.is_empty() {
+        None
+    } else {
+        Some(collapsed)
+    }
+}
+
+/// Parse arXiv Atom XML (`<entry>` elements) without external XML dependencies.
+pub fn parse_arxiv_atom(xml: &str) -> Vec<Inspiration> {
+    let mut out = Vec::new();
+    for chunk in xml.split("<entry>").skip(1) {
+        let Some(end) = chunk.find("</entry>") else {
+            continue;
+        };
+        let entry = &chunk[..end];
+        let Some(raw_id) = xml_tag_text(entry, "id") else {
+            continue;
+        };
+        let Some(title) = xml_tag_text(entry, "title") else {
+            continue;
+        };
+        let summary = xml_tag_text(entry, "summary").unwrap_or_default();
+        let short_id = raw_id
+            .rsplit('/')
+            .next()
+            .unwrap_or(&raw_id)
+            .trim()
+            .to_string();
+        out.push(Inspiration {
+            id: format!("arxiv:{short_id}"),
+            source: InspirationSource::Arxiv,
+            title: truncate_chars(&title, 300),
+            domain: Some("arxiv.org".into()),
+            url: Some(raw_id),
+            points: 0,
+            comments: 0,
+            note: truncate_chars(&summary, 600),
+        });
+    }
+    out
+}
+
+pub fn fetch_arxiv<T: Transport>(t: &T) -> Result<Vec<Inspiration>> {
+    let r = t.send("GET", ARXIV_API_URL, None, None)?;
+    if !(200..300).contains(&r.status) {
+        return Err(MoltError::Http(format!("arXiv HTTP {}", r.status)));
+    }
+    Ok(parse_arxiv_atom(&r.body))
+}
+
+/// Parse Lobsters `hottest.json` array.
+pub fn parse_lobsters_json(v: &Value) -> Vec<Inspiration> {
+    let Some(arr) = v.as_array() else {
+        return vec![];
+    };
+    arr.iter()
+        .take(25)
+        .filter_map(|item| {
+            let sid = item.get("short_id").and_then(Value::as_str)?;
+            let title = item.get("title").and_then(Value::as_str)?.trim();
+            if title.is_empty() {
+                return None;
+            }
+            let url = item
+                .get("url")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .or_else(|| item.get("comments_url").and_then(Value::as_str))
+                .map(String::from);
+            let tags: Vec<&str> = item
+                .get("tags")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            Some(Inspiration {
+                id: format!("lobsters:{sid}"),
+                source: InspirationSource::Lobsters,
+                title: truncate_chars(title, 300),
+                domain: url.as_deref().and_then(domain_of),
+                url,
+                points: item.get("score").and_then(Value::as_i64).unwrap_or(0),
+                comments: item
+                    .get("comment_count")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0),
+                note: if tags.is_empty() {
+                    String::new()
+                } else {
+                    format!("tags: {}", tags.join(", "))
+                },
+            })
+        })
+        .collect()
+}
+
+pub fn fetch_lobsters<T: Transport>(t: &T) -> Result<Vec<Inspiration>> {
+    let r = t.send("GET", LOBSTERS_HOTTEST_URL, None, None)?;
+    if !(200..300).contains(&r.status) {
+        return Err(MoltError::Http(format!("Lobsters HTTP {}", r.status)));
+    }
+    let v: Value = serde_json::from_str(&r.body)?;
+    Ok(parse_lobsters_json(&v))
 }
 
 /// Load shareable notes: every `*.md` in `dir` whose name does not start with `_`.
@@ -157,5 +281,32 @@ mod tests {
         assert!(load_notes(Path::new("Z:/nope/nothing"))
             .unwrap_or_default()
             .is_empty());
+    }
+
+    #[test]
+    fn parses_arxiv_atom_entries() {
+        let xml = r#"<feed><entry><id>http://arxiv.org/abs/2612.01234v1</id><title>Multi-Agent
+        Memory Hygiene</title><summary>We study &amp; bound agent drift.</summary></entry></feed>"#;
+        let items = parse_arxiv_atom(xml);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, "arxiv:2612.01234v1");
+        assert_eq!(items[0].source, InspirationSource::Arxiv);
+        assert_eq!(items[0].title, "Multi-Agent Memory Hygiene");
+        assert_eq!(items[0].note, "We study & bound agent drift.");
+    }
+
+    #[test]
+    fn parses_lobsters_hottest() {
+        let v = json!([
+            {"short_id":"abc123","title":"Rust WAL benchmarks","url":"https://www.sqlite.org/wal.html","score":42,"comment_count":15,"tags":["rust","databases"]},
+            {"short_id":"def456","title":"   "}
+        ]);
+        let items = parse_lobsters_json(&v);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, "lobsters:abc123");
+        assert_eq!(items[0].source, InspirationSource::Lobsters);
+        assert_eq!(items[0].domain.as_deref(), Some("sqlite.org"));
+        assert_eq!(items[0].points, 42);
+        assert_eq!(items[0].note, "tags: rust, databases");
     }
 }

@@ -270,13 +270,50 @@ fn query_one_relay(relay_url: &str, filter: &Value, max_events: usize) -> Result
     Ok(out)
 }
 
-/// Query default Clawstr relays (stopping once we have enough unique events).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RelayProbe {
+    pub url: String,
+    pub ok: bool,
+    pub latency_ms: u64,
+    pub error: Option<String>,
+}
+
+pub fn default_relay_list() -> Vec<String> {
+    DEFAULT_RELAYS.iter().map(|s| (*s).to_string()).collect()
+}
+
+/// Parse a user-supplied relay list (newlines or commas), keeping valid `ws://`/`wss://` URLs.
+pub fn parse_relay_list(raw: &str) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for part in raw.split(['\n', '\r', ',']) {
+        let u = part.trim().trim_end_matches('/');
+        if (u.starts_with("wss://") || u.starts_with("ws://"))
+            && u.len() > 6
+            && seen.insert(u.to_lowercase())
+        {
+            out.push(u.to_string());
+        }
+    }
+    out
+}
+
+/// Query Clawstr relays (stopping once we have enough unique events).
 pub fn query_relays(filter: &Value, limit: usize) -> Result<Vec<NostrEvent>> {
+    query_relays_with(&default_relay_list(), filter, limit)
+}
+
+/// Query a specific list of Nostr relays (stopping once we have enough unique events).
+pub fn query_relays_with(
+    relays: &[String],
+    filter: &Value,
+    limit: usize,
+) -> Result<Vec<NostrEvent>> {
     let mut seen: HashSet<String> = HashSet::new();
     let mut all: Vec<NostrEvent> = Vec::new();
     let mut last_err: Option<String> = None;
 
-    for relay in DEFAULT_RELAYS {
+    for relay in relays {
         match query_one_relay(relay, filter, limit) {
             Ok(evs) => {
                 for ev in evs {
@@ -303,12 +340,17 @@ pub fn query_relays(filter: &Value, limit: usize) -> Result<Vec<NostrEvent>> {
 
 /// Publish a signed event to the default Clawstr relays; returns count of relays that accepted it.
 pub fn publish_event(ev: &NostrEvent) -> Result<usize> {
+    publish_event_to(&default_relay_list(), ev)
+}
+
+/// Publish a signed event to a specific list of relays; returns count of relays that accepted it.
+pub fn publish_event_to(relays: &[String], ev: &NostrEvent) -> Result<usize> {
     let payload = serde_json::to_string(&json!(["EVENT", ev]))?;
     let mut accepted = 0usize;
     let mut last_err = String::new();
 
-    for relay in DEFAULT_RELAYS {
-        let Ok((mut ws, _)) = connect(*relay) else {
+    for relay in relays {
+        let Ok((mut ws, _)) = connect(relay.as_str()) else {
             last_err = format!("connect failed: {relay}");
             continue;
         };
@@ -345,6 +387,34 @@ pub fn publish_event(ev: &NostrEvent) -> Result<usize> {
         )));
     }
     Ok(accepted)
+}
+
+/// Measure WebSocket handshake reachability and latency for each relay URL.
+pub fn probe_relays(relays: &[String]) -> Vec<RelayProbe> {
+    relays
+        .iter()
+        .map(|url| {
+            let started = Instant::now();
+            match connect(url.as_str()) {
+                Ok((mut ws, _)) => {
+                    let ms = started.elapsed().as_millis() as u64;
+                    let _ = ws.close(None);
+                    RelayProbe {
+                        url: url.clone(),
+                        ok: true,
+                        latency_ms: ms,
+                        error: None,
+                    }
+                }
+                Err(e) => RelayProbe {
+                    url: url.clone(),
+                    ok: false,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    error: Some(e.to_string()),
+                },
+            }
+        })
+        .collect()
 }
 
 fn short_pubkey(pk: &str) -> String {
@@ -399,6 +469,10 @@ pub fn event_to_comment(ev: &NostrEvent, post_id: &str) -> Comment {
 }
 
 pub fn fetch_feed(subclaw: Option<&str>, limit: u32) -> Result<Vec<Post>> {
+    fetch_feed_from(&default_relay_list(), subclaw, limit)
+}
+
+pub fn fetch_feed_from(relays: &[String], subclaw: Option<&str>, limit: u32) -> Result<Vec<Post>> {
     let limit = limit.clamp(1, 50) as usize;
     let mut filter = json!({
         "kinds": [1111],
@@ -411,7 +485,7 @@ pub fn fetch_feed(subclaw: Option<&str>, limit: u32) -> Result<Vec<Post>> {
             filter["#I"] = json!([subclaw_url(sc)]);
         }
     }
-    let evs = query_relays(&filter, limit)?;
+    let evs = query_relays_with(relays, &filter, limit)?;
     // Keep top-level posts (skip replies that carry an `e` parent tag).
     let posts: Vec<Post> = evs
         .iter()
@@ -426,13 +500,17 @@ pub fn fetch_feed(subclaw: Option<&str>, limit: u32) -> Result<Vec<Post>> {
 }
 
 pub fn fetch_comments(event_id: &str, limit: u32) -> Result<Vec<Comment>> {
+    fetch_comments_from(&default_relay_list(), event_id, limit)
+}
+
+pub fn fetch_comments_from(relays: &[String], event_id: &str, limit: u32) -> Result<Vec<Comment>> {
     let limit = limit.clamp(1, 100) as usize;
     let filter = json!({
         "kinds": [1111],
         "#e": [event_id],
         "limit": limit
     });
-    let evs = query_relays(&filter, limit)?;
+    let evs = query_relays_with(relays, &filter, limit)?;
     Ok(evs.iter().map(|e| event_to_comment(e, event_id)).collect())
 }
 
@@ -458,13 +536,21 @@ pub fn event_to_reply(ev: &NostrEvent) -> ReplyItem {
 
 /// Poll Clawstr relays for NIP-22 (`kind: 1111`) replies mentioning `pubkey` (`#p`), skipping self.
 pub fn fetch_replies_for_pubkey(pubkey: &str, limit: u32) -> Result<Vec<ReplyItem>> {
+    fetch_replies_for_pubkey_from(&default_relay_list(), pubkey, limit)
+}
+
+pub fn fetch_replies_for_pubkey_from(
+    relays: &[String],
+    pubkey: &str,
+    limit: u32,
+) -> Result<Vec<ReplyItem>> {
     let limit = limit.clamp(1, 100) as usize;
     let filter = json!({
         "kinds": [1111],
         "#p": [pubkey],
         "limit": limit
     });
-    let evs = query_relays(&filter, limit)?;
+    let evs = query_relays_with(relays, &filter, limit)?;
     Ok(evs
         .iter()
         .filter(|e| !e.pubkey.eq_ignore_ascii_case(pubkey))
@@ -589,5 +675,19 @@ mod tests {
         assert_eq!(r.post_title, "Clawstr /c/nostr");
         assert_eq!(r.author, "nostr:abcdef1234");
         assert_eq!(r.content, "Solid point on relay timeouts.");
+    }
+
+    #[test]
+    fn parse_relay_list_filters_and_dedups() {
+        let raw =
+            "wss://relay.ditto.pub/\nhttps://not-ws.example\nwss://nos.lol, wss://RELAY.DITTO.PUB";
+        let list = parse_relay_list(raw);
+        assert_eq!(
+            list,
+            vec![
+                "wss://relay.ditto.pub".to_string(),
+                "wss://nos.lol".to_string()
+            ]
+        );
     }
 }

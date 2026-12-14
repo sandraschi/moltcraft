@@ -18,6 +18,7 @@ pub fn is_mutating_tool(name: &str) -> bool {
             | "moltcraft_set_persona"
             | "moltcraft_depot_save"
             | "moltcraft_clawstr_publish_profile"
+            | "moltcraft_set_clawstr_relays"
             | "moltcraft_llm_select"
             | "moltcraft_llm_set_key"
             | "moltcraft_llm_evict"
@@ -107,6 +108,27 @@ pub fn mcp_tools_list() -> Value {
                         "about": { "type": "string" }
                     }
                 }
+            },
+            {
+                "name": "moltcraft_clawstr_relays",
+                "description": "List active Clawstr Nostr relay URLs (custom or defaults).",
+                "inputSchema": { "type": "object", "properties": {} }
+            },
+            {
+                "name": "moltcraft_set_clawstr_relays",
+                "description": "Set custom Clawstr Nostr relay URLs (empty list resets to defaults).",
+                "inputSchema": {
+                    "type": "object",
+                    "required": ["relays"],
+                    "properties": {
+                        "relays": { "type": "array", "items": { "type": "string" } }
+                    }
+                }
+            },
+            {
+                "name": "moltcraft_clawstr_probe_relays",
+                "description": "Probe reachability and WebSocket handshake latency of active Clawstr relays.",
+                "inputSchema": { "type": "object", "properties": {} }
             },
             {
                 "name": "moltcraft_feed",

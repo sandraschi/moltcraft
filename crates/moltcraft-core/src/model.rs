@@ -141,6 +141,8 @@ pub struct Draft {
 #[serde(rename_all = "snake_case")]
 pub enum InspirationSource {
     HackerNews,
+    Arxiv,
+    Lobsters,
     Notes,
     Demo,
 }
@@ -149,6 +151,8 @@ impl InspirationSource {
     pub fn as_str(self) -> &'static str {
         match self {
             InspirationSource::HackerNews => "hacker_news",
+            InspirationSource::Arxiv => "arxiv",
+            InspirationSource::Lobsters => "lobsters",
             InspirationSource::Notes => "notes",
             InspirationSource::Demo => "demo",
         }

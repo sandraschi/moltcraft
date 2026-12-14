@@ -130,6 +130,21 @@ pub fn handle_mcp_call(ctx: &Ctx, name: &str, args: &Value, readonly: bool) -> V
             let about = arg_opt_str(args, "about");
             dispatch(ctx, Command::ClawstrPublishProfile { name, about })
         }
+        "moltcraft_clawstr_relays" => dispatch(ctx, Command::ClawstrRelays),
+        "moltcraft_set_clawstr_relays" => {
+            let relays: Vec<String> = args
+                .get("relays")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            dispatch(ctx, Command::SetClawstrRelays { relays })
+        }
+        "moltcraft_clawstr_probe_relays" => dispatch(ctx, Command::ClawstrProbeRelays),
         "moltcraft_feed" => {
             let sort = args
                 .get("sort")
