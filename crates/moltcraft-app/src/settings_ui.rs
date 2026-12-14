@@ -20,6 +20,8 @@ pub struct MoltbookUiState {
     pub cached_status: Option<Value>,
     pub persona_draft: Option<String>,
     pub submolts_draft: Option<String>,
+    pub clawstr_relays_draft: Option<String>,
+    pub last_relay_probes: Vec<Value>,
 }
 
 pub struct SettingsDraw<'a> {
@@ -374,7 +376,67 @@ fn moltbook_settings(
             }
         }
     }
-    ui.label("Relays: wss://relay.ditto.pub, wss://relay.primal.net, wss://relay.damus.io, wss://nos.lol");
+    ui.add_space(6.0);
+    ui.strong("Clawstr Nostr Relays (one wss:// URL per line)");
+    {
+        let draft = state.clawstr_relays_draft.get_or_insert_with(|| {
+            let v = dispatch(ctx, Command::ClawstrRelays);
+            v["relays"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .unwrap_or_else(|| moltcraft_core::clawstr::DEFAULT_RELAYS.join("\n"))
+        });
+        ui.add(
+            egui::TextEdit::multiline(draft)
+                .desired_rows(4)
+                .desired_width(420.0)
+                .code_editor(),
+        );
+    }
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("Save Relays").clicked() {
+            let raw = state.clawstr_relays_draft.as_deref().unwrap_or_default();
+            let list = moltcraft_core::clawstr::parse_relay_list(raw);
+            let v = dispatch(ctx, Command::SetClawstrRelays { relays: list });
+            cache.status_line = crate::views::bus_status(&v);
+            state.clawstr_relays_draft = None;
+        }
+        if ui.button("Reset Defaults").clicked() {
+            let v = dispatch(ctx, Command::SetClawstrRelays { relays: vec![] });
+            cache.status_line = crate::views::bus_status(&v);
+            state.clawstr_relays_draft = None;
+        }
+        if ui.button("Probe Relays").clicked() {
+            let v = dispatch(ctx, Command::ClawstrProbeRelays);
+            state.last_relay_probes = v["probes"].as_array().cloned().unwrap_or_default();
+            let ok_c = v["ok_count"].as_u64().unwrap_or(0);
+            let tot = v["total"].as_u64().unwrap_or(0);
+            cache.status_line = format!("Relay probe: {ok_c}/{tot} reachable.");
+        }
+    });
+    for p in &state.last_relay_probes {
+        let url = p["url"].as_str().unwrap_or("-");
+        let ok = p["ok"].as_bool() == Some(true);
+        let ms = p["latency_ms"].as_u64().unwrap_or(0);
+        let err = p["error"].as_str().unwrap_or("");
+        let (lbl, col) = if ok {
+            (
+                format!("OK  {ms}ms  {url}"),
+                egui::Color32::from_rgb(34, 197, 94),
+            )
+        } else {
+            (
+                format!("ERR ({ms}ms)  {url} -- {err}"),
+                egui::Color32::from_rgb(239, 68, 68),
+            )
+        };
+        ui.colored_label(col, RichText::new(lbl).monospace().size(11.5));
+    }
 
     ui.separator();
     if ui.button("Refresh connection status").clicked() {

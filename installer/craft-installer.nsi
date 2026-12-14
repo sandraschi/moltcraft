@@ -60,7 +60,7 @@ Section "${PRODUCT_NAME}" SEC01
 !endif
   File /nonfatal "${SRC_DIR}\README.md"
   File /nonfatal "${SRC_DIR}\HELP.md"
-  File /nonfatal "${SRC_DIR}\CHANGELOG.md"
+  File /nonfatal "${SRC_DIR}\CHANGELOG_LATEST.md"
 
   CreateDirectory "$SMPROGRAMS\${PRODUCT_NAME}"
   CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME}.lnk" "$INSTDIR\${APP_EXE}"

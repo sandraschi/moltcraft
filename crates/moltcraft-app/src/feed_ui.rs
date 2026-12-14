@@ -4,6 +4,7 @@
 //! - Right pane (~64% width): full-height scrollable thread reader (full post + live/demo
 //!   comments fetched off the UI thread + reply composer).
 
+use crate::ai_engine::{rank_ok_posts, AiRankItem};
 use crate::shell::{category_color, pill_badge, AppLocale, Page};
 use crate::submolt_ui::submolt_browser_panel;
 use crate::views::{refresh_feed_with, refresh_queue, run_bus, UiCache};
@@ -59,6 +60,11 @@ pub struct FeedUiState {
     pub send_to_chat_post: Option<Value>,
     /// Set when the user clicks an inline KPI pill to jump to Queue/Budget.
     pub navigate_page: Option<Page>,
+    /// Optional LLM second-pass triage ranks keyed by `post_id`: `(score 1..=5, 1-line hint)`.
+    pub ai_ranks: BTreeMap<String, (u8, String)>,
+    pub ranking_busy: bool,
+    pub sort_by_ai_rank: bool,
+    rank_rx: Option<Receiver<Result<Vec<AiRankItem>, String>>>,
 }
 
 impl FeedUiState {
@@ -69,8 +75,8 @@ impl FeedUiState {
         &self.sort
     }
 
-    fn poll_comments(&mut self, egui_ctx: &egui::Context) {
-        if self.loading_comments_for.is_some() || self.loading_submolts {
+    fn poll_comments(&mut self, egui_ctx: &egui::Context, cache: &mut UiCache) {
+        if self.loading_comments_for.is_some() || self.loading_submolts || self.ranking_busy {
             egui_ctx.request_repaint();
         }
         if let Some(rx) = self.comments_rx.as_ref() {
@@ -88,6 +94,55 @@ impl FeedUiState {
                 self.submolts = list;
             }
         }
+        if let Some(rx) = self.rank_rx.as_ref() {
+            if let Ok(res) = rx.try_recv() {
+                self.rank_rx = None;
+                self.ranking_busy = false;
+                match res {
+                    Ok(items) => {
+                        let n = items.len();
+                        for r in items {
+                            self.ai_ranks.insert(r.id, (r.score, r.hint));
+                        }
+                        self.sort_by_ai_rank = true;
+                        cache.status_line = format!("AI Ranker scored {n} OK post(s).");
+                    }
+                    Err(e) => {
+                        cache.status_line = format!("AI Ranker failed: {e}");
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn trigger_ai_rank(&mut self, ctx: &Ctx, items: &[Value]) {
+        if self.ranking_busy {
+            return;
+        }
+        let ok_posts: Vec<(String, String, String)> = items
+            .iter()
+            .filter(|it| it["category"].as_str() == Some("ok"))
+            .take(12)
+            .map(|it| {
+                (
+                    it["id"].as_str().unwrap_or_default().to_string(),
+                    it["title"].as_str().unwrap_or_default().to_string(),
+                    it["content"].as_str().unwrap_or_default().to_string(),
+                )
+            })
+            .filter(|(id, _, _)| !id.is_empty())
+            .collect();
+        if ok_posts.is_empty() {
+            return;
+        }
+        let persona_text = ctx.persona.text.clone();
+        let (tx, rx) = mpsc::channel();
+        self.rank_rx = Some(rx);
+        self.ranking_busy = true;
+        std::thread::spawn(move || {
+            let res = rank_ok_posts(&persona_text, &ok_posts);
+            let _ = tx.send(res);
+        });
     }
 
     pub fn fetch_submolts_async(&mut self, ctx: &Ctx) {
@@ -204,7 +259,7 @@ pub fn feed_view(
     ctx: &Ctx,
     state: &mut FeedUiState,
 ) {
-    state.poll_comments(ui.ctx());
+    state.poll_comments(ui.ctx(), cache);
     if !state.submolts_loaded && !state.loading_submolts {
         state.hide_flagged_submolts = true;
         state.active_submolts_only = true;
@@ -362,6 +417,30 @@ pub fn feed_view(
                 if ui.button(btn_label).clicked() {
                     trigger_refresh = true;
                 }
+                let rank_lbl = if state.ranking_busy {
+                    "Ranking..."
+                } else {
+                    "Rank OK (AI)"
+                };
+                if ui
+                    .add_enabled(
+                        !state.ranking_busy && ok_count > 0,
+                        egui::Button::new(rank_lbl),
+                    )
+                    .clicked()
+                {
+                    if let Some(items) = cache
+                        .last_feed
+                        .as_ref()
+                        .and_then(|v| v["items"].as_array())
+                        .cloned()
+                    {
+                        state.trigger_ai_rank(ctx, &items);
+                    }
+                }
+                if !state.ai_ranks.is_empty() {
+                    ui.toggle_value(&mut state.sort_by_ai_rank, "AI Sort");
+                }
                 if ui
                     .small_button(format!("Cap: {comments_left}/15"))
                     .clicked()
@@ -460,11 +539,27 @@ pub fn feed_view(
                     .id_salt("feed_master_list")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
+                        let mut ordered: Vec<&Value> = items
+                            .iter()
+                            .filter(|it| matches_filter(it, state.filter))
+                            .collect();
+                        if state.sort_by_ai_rank && !state.ai_ranks.is_empty() {
+                            ordered.sort_by(|a, b| {
+                                let sa = a["id"]
+                                    .as_str()
+                                    .and_then(|id| state.ai_ranks.get(id))
+                                    .map(|(s, _)| *s)
+                                    .unwrap_or(0);
+                                let sb = b["id"]
+                                    .as_str()
+                                    .and_then(|id| state.ai_ranks.get(id))
+                                    .map(|(s, _)| *s)
+                                    .unwrap_or(0);
+                                sb.cmp(&sa)
+                            });
+                        }
                         let mut newly_selected: Option<String> = None;
-                        for item in items {
-                            if !matches_filter(item, state.filter) {
-                                continue;
-                            }
+                        for item in ordered {
                             let id = item["id"].as_str().unwrap_or("-");
                             let cat = item["category"].as_str().unwrap_or("-");
                             let author = item["author"].as_str().unwrap_or("-");
@@ -530,6 +625,27 @@ pub fn feed_view(
                                             .size(11.0)
                                             .color(palette.text_secondary),
                                     );
+                                    if let Some((score, hint)) = state.ai_ranks.get(id) {
+                                        ui.add_space(2.0);
+                                        ui.horizontal_wrapped(|ui| {
+                                            let c = if *score >= 4 {
+                                                palette.accent_ok
+                                            } else if *score >= 3 {
+                                                palette.accent_warn
+                                            } else {
+                                                palette.text_secondary
+                                            };
+                                            pill_badge(ui, &format!("AI {score}/5"), c, palette);
+                                            if !hint.is_empty() {
+                                                ui.label(
+                                                    RichText::new(truncate_chars(hint, 90))
+                                                        .size(11.0)
+                                                        .italics()
+                                                        .color(palette.text_secondary),
+                                                );
+                                            }
+                                        });
+                                    }
                                 });
                             let click = ui.interact(
                                 resp.response.rect,

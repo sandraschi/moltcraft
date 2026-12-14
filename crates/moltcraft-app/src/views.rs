@@ -526,12 +526,27 @@ fn inspire_view(
                 cache.status_line = bus_status(&v);
                 cache.last_inspire = Some(v);
             }
-            if !ctx.demo && ui.button("Load local notes (inspiration/)").clicked() {
+            if !ctx.demo && ui.button("arXiv (cs.MA/SE/AI)").clicked() {
+                let v = refresh_inspire(ctx, "arxiv");
+                cache.status_line = bus_status(&v);
+                cache.last_inspire = Some(v);
+            }
+            if !ctx.demo && ui.button("Lobsters").clicked() {
+                let v = refresh_inspire(ctx, "lobsters");
+                cache.status_line = bus_status(&v);
+                cache.last_inspire = Some(v);
+            }
+            if !ctx.demo && ui.button("Fetch All").clicked() {
+                let v = refresh_inspire(ctx, "all");
+                cache.status_line = bus_status(&v);
+                cache.last_inspire = Some(v);
+            }
+            if !ctx.demo && ui.button("Local notes").clicked() {
                 let v = refresh_inspire(ctx, "notes");
                 cache.status_line = bus_status(&v);
                 cache.last_inspire = Some(v);
             }
-            if ui.button("Load demo fixtures").clicked() {
+            if ui.button("Demo fixtures").clicked() {
                 let v = refresh_inspire(ctx, "demo");
                 cache.status_line = bus_status(&v);
                 cache.last_inspire = Some(v);
@@ -576,6 +591,8 @@ fn inspire_view(
                 let note = item["note"].as_str().unwrap_or("");
                 let src_color = match source {
                     "hacker_news" => palette.accent_warn,
+                    "arxiv" => Color32::from_rgb(168, 85, 247),
+                    "lobsters" => Color32::from_rgb(239, 68, 68),
                     "notes" => palette.accent_ok,
                     _ => palette.accent_b,
                 };
