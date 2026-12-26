@@ -230,7 +230,11 @@ pub fn handle_mcp_call(ctx: &Ctx, name: &str, args: &Value, readonly: bool) -> V
             dispatch(ctx, Command::QueueEdit { id, body })
         }
         "moltcraft_queue_approve" => match arg_i64(args, "id") {
-            Ok(id) => dispatch(ctx, Command::QueueApprove { id }),
+            // Releasing a draft for sending is a person's decision, never an agent's.
+            Ok(id) => json!({
+                "ok": false,
+                "error": format!("Only a person can approve a draft: in the MoltCraft window under Draft queue, or with the command {{\"cmd\":\"queue_approve\",\"id\":{id}}} through `moltcraft exec`. The draft was not changed.")
+            }),
             Err(v) => v,
         },
         "moltcraft_queue_reject" => match arg_i64(args, "id") {
@@ -532,6 +536,39 @@ mod tests {
 
         let allowed = handle_mcp_call(&ctx, "moltcraft_status", &json!({}), true);
         assert_eq!(allowed["isError"], false);
+    }
+
+    /// An agent may queue a draft, but releasing it for sending is a person's decision.
+    #[test]
+    fn agents_cannot_approve_a_draft_but_the_command_bus_can() {
+        let ctx = demo_ctx();
+        let add = handle_mcp_call(
+            &ctx,
+            "moltcraft_queue_add",
+            &json!({
+                "kind": "post",
+                "submolt": "tools",
+                "title": "SQLite WAL benchmark",
+                "body": "Switching to WAL mode eliminated reader starvation during concurrent MCP status checks."
+            }),
+            false,
+        );
+        let body: Value =
+            serde_json::from_str(add["content"][0]["text"].as_str().unwrap_or("{}")).expect("json");
+        let id = body["id"].as_i64().expect("draft id");
+
+        let refused = handle_mcp_call(&ctx, "moltcraft_queue_approve", &json!({ "id": id }), false);
+        assert_eq!(refused["isError"], true);
+        let text = refused["content"][0]["text"].as_str().unwrap_or("");
+        assert!(text.contains("person"), "{text}");
+        assert_eq!(
+            ctx.store.draft(id).expect("draft").status.as_str(),
+            "pending"
+        );
+
+        // The window and `moltcraft exec` use the command bus directly.
+        let approved = dispatch(&ctx, Command::QueueApprove { id });
+        assert_eq!(approved["status"], "approved");
     }
 
     #[test]

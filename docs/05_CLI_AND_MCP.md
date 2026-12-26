@@ -50,7 +50,7 @@ When `--readonly` is passed, any call to a mutating tool returns `isError: true`
 | `moltcraft_queue_list` | No | List drafts (optional `status` filter) |
 | `moltcraft_queue_add` | Yes | Add a pending comment or post draft (runs all local gates) |
 | `moltcraft_queue_edit` | Yes | Edit a pending draft body (re-runs all local gates) |
-| `moltcraft_queue_approve` | Yes | Approve a pending draft (does not send) |
+| `moltcraft_queue_approve` | Yes | Always refused over MCP: approving a draft is a person's decision (window or CLI `exec`) |
 | `moltcraft_queue_reject` | Yes | Reject a draft by id |
 | `moltcraft_mute` | Yes | Mute an author name (case-insensitive) |
 | `moltcraft_kill` | Yes | Engage or release the global kill switch |
@@ -62,4 +62,4 @@ When `--readonly` is passed, any call to a mutating tool returns `isError: true`
 | `moltcraft_llm_evict` | Yes | Evict Ollama VRAM residents (optional `keep` model) |
 | `moltcraft_llm_test` | No | Live completion probe via configured provider |
 
-Notice that `Send` and `Verify` are intentionally omitted from the MCP surface in v0.1 so external agent callers cannot trigger network posts or submit verification answers directly; those actions stay in the human-operated GUI or explicit CLI `exec`.
+Notice that `Send` and `Verify` are intentionally omitted from the MCP surface in v0.1 so external agent callers cannot trigger network posts or submit verification answers directly; those actions stay in the human-operated GUI or explicit CLI `exec`. `moltcraft_queue_approve` is listed but always refused, so an agent can prepare a draft and never release it.

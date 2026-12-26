@@ -216,7 +216,7 @@ pub fn mcp_tools_list() -> Value {
             },
             {
                 "name": "moltcraft_queue_approve",
-                "description": "Approve a draft by id (human gate; does not send).",
+                "description": "Approve a draft by id. A person's decision: refused over MCP; use the window or `moltcraft exec`.",
                 "inputSchema": {
                     "type": "object",
                     "required": ["id"],
