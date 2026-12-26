@@ -100,7 +100,7 @@ pub fn mcp_tools_list() -> Value {
             },
             {
                 "name": "moltcraft_clawstr_publish_profile",
-                "description": "Publish a signed NIP-01 kind:0 Nostr profile metadata event for the local Clawstr keypair.",
+                "description": "Publish a signed NIP-01 kind:0 Nostr profile metadata event for the local Clawstr keypair. A person's decision: refused over MCP; use Settings in the window or `moltcraft exec`.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -243,7 +243,7 @@ pub fn mcp_tools_list() -> Value {
             },
             {
                 "name": "moltcraft_kill",
-                "description": "Engage or release the global kill switch.",
+                "description": "Engage the global kill switch (on=true). Releasing it is refused over MCP; a person does that in the window or with `moltcraft exec`.",
                 "inputSchema": {
                     "type": "object",
                     "required": ["on"],

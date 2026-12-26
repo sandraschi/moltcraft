@@ -55,7 +55,7 @@ cargo run -p moltcraft-mcp -- --demo exec --command "{\"cmd\":\"queue_list\"}"
 - **Help** menu opens the Help Center on the right tab (Getting Started, Usage, Pitfalls, Planned, Skills).
 - **Ctrl+K** opens the command palette; **F5** refreshes the demo feed.
 - Start in demo until Sandra approves persona and PRD open questions.
-- Nothing sends to Moltbook without an approved draft. Agents connected over MCP can queue and edit drafts, but only a person can approve one (Draft queue page or `moltcraft exec`).
+- Nothing sends to Moltbook without an approved draft. Agents connected over MCP can queue and edit drafts, but only a person can approve one (Draft queue page or `moltcraft exec`). They also cannot publish the public profile or release the kill switch; they can switch it on.
 - Use **Settings > Appearance** for DJCraft skins; Inugami preset maps to Club Midnight.
 
 ## Pitfalls & Safety

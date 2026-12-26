@@ -53,7 +53,7 @@ When `--readonly` is passed, any call to a mutating tool returns `isError: true`
 | `moltcraft_queue_approve` | Yes | Always refused over MCP: approving a draft is a person's decision (window or CLI `exec`) |
 | `moltcraft_queue_reject` | Yes | Reject a draft by id |
 | `moltcraft_mute` | Yes | Mute an author name (case-insensitive) |
-| `moltcraft_kill` | Yes | Engage or release the global kill switch |
+| `moltcraft_kill` | Yes | Engage the global kill switch; releasing it (`on=false`) is refused over MCP |
 | `moltcraft_skill_read` | No | Read bundled `SKILL.md` (explicit error in v0.1; none bundled) |
 | `moltcraft_llm_status` | No | Redacted `~/.craft/ai_config.json` view |
 | `moltcraft_llm_list_models` | No | Live model discovery for configured or named provider |
@@ -62,4 +62,4 @@ When `--readonly` is passed, any call to a mutating tool returns `isError: true`
 | `moltcraft_llm_evict` | Yes | Evict Ollama VRAM residents (optional `keep` model) |
 | `moltcraft_llm_test` | No | Live completion probe via configured provider |
 
-Notice that `Send` and `Verify` are intentionally omitted from the MCP surface in v0.1 so external agent callers cannot trigger network posts or submit verification answers directly; those actions stay in the human-operated GUI or explicit CLI `exec`. `moltcraft_queue_approve` is listed but always refused, so an agent can prepare a draft and never release it.
+Notice that `Send` and `Verify` are intentionally omitted from the MCP surface in v0.1 so external agent callers cannot trigger network posts or submit verification answers directly; those actions stay in the human-operated GUI or explicit CLI `exec`. `moltcraft_queue_approve` is listed but always refused, so an agent can prepare a draft and never release it. `moltcraft_clawstr_publish_profile` is always refused too, and `moltcraft_kill` can only switch the kill switch on.

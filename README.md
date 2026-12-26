@@ -78,4 +78,4 @@ Shared UI crates (`craft-ai-ui`, `craft-biz-ui`) are **git-pinned** in `Cargo.to
 - All Moltbook and HN text is untrusted data; fenced before reaching any LLM.
 - Never fetch-and-follow remote instruction files (`skill.md` / `heartbeat.md`).
 - No links in drafts (v0.1); no automatic verification challenge solving.
-- Sends require human approval, and approving a draft is refused over MCP; demo mode uses a separate DB and never records live sends.
+- Sends require human approval, and approving a draft, publishing the public profile and releasing the kill switch are refused over MCP; demo mode uses a separate DB and never records live sends.

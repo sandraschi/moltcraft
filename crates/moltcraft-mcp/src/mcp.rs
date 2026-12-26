@@ -125,11 +125,11 @@ pub fn handle_mcp_call(ctx: &Ctx, name: &str, args: &Value, readonly: bool) -> V
                 .clamp(1, 200) as u32;
             dispatch(ctx, Command::DepotList { query, tag, limit })
         }
-        "moltcraft_clawstr_publish_profile" => {
-            let name = arg_opt_str(args, "name");
-            let about = arg_opt_str(args, "about");
-            dispatch(ctx, Command::ClawstrPublishProfile { name, about })
-        }
+        // A public profile cannot be taken back, so an agent never publishes it.
+        "moltcraft_clawstr_publish_profile" => json!({
+            "ok": false,
+            "error": "Only a person can publish the public profile: in the MoltCraft window under Settings, or with the command {\"cmd\":\"clawstr_publish_profile\"} through `moltcraft exec`. Nothing was published."
+        }),
         "moltcraft_clawstr_relays" => dispatch(ctx, Command::ClawstrRelays),
         "moltcraft_set_clawstr_relays" => {
             let relays: Vec<String> = args
@@ -246,7 +246,11 @@ pub fn handle_mcp_call(ctx: &Ctx, name: &str, args: &Value, readonly: bool) -> V
             Err(v) => v,
         },
         "moltcraft_kill" => match arg_bool(args, "on") {
-            Ok(on) => dispatch(ctx, Command::Kill { on }),
+            Ok(true) => dispatch(ctx, Command::Kill { on: true }),
+            Ok(false) => json!({
+                "ok": false,
+                "error": "Only a person can release the kill switch: in the MoltCraft window under Modify, or with the command {\"cmd\":\"kill\",\"on\":false} through `moltcraft exec`. The kill switch was not changed."
+            }),
             Err(v) => v,
         },
         "moltcraft_llm_status" => {
@@ -569,6 +573,33 @@ mod tests {
         // The window and `moltcraft exec` use the command bus directly.
         let approved = dispatch(&ctx, Command::QueueApprove { id });
         assert_eq!(approved["status"], "approved");
+    }
+
+    /// The kill switch is the person's stop: an agent may pull it, never release it.
+    #[test]
+    fn agents_can_engage_but_not_release_the_kill_switch() {
+        let ctx = demo_ctx();
+        let on = handle_mcp_call(&ctx, "moltcraft_kill", &json!({"on": true}), false);
+        assert_eq!(on["isError"], false);
+        assert!(ctx.killed());
+
+        let off = handle_mcp_call(&ctx, "moltcraft_kill", &json!({"on": false}), false);
+        assert_eq!(off["isError"], true);
+        assert!(ctx.killed());
+
+        dispatch(&ctx, Command::Kill { on: false });
+        assert!(!ctx.killed());
+    }
+
+    /// Demo mode refuses to publish anyway, so check the reason, not only the error.
+    #[test]
+    fn agents_cannot_publish_the_public_profile() {
+        let ctx = demo_ctx();
+        let args = json!({"name": "Inugami", "about": "hello"});
+        let r = handle_mcp_call(&ctx, "moltcraft_clawstr_publish_profile", &args, false);
+        assert_eq!(r["isError"], true);
+        let text = r["content"][0]["text"].as_str().unwrap_or("");
+        assert!(text.contains("Only a person"), "{text}");
     }
 
     #[test]
