@@ -222,7 +222,7 @@ impl MoltCraftApp {
                     refs: vec![],
                 },
             );
-            let _ = dispatch(&ctx, Command::QueueApprove { id: 1 });
+            let _ = dispatch(&ctx, Command::QueueApprove { id: 1, body: None });
             cache.last_feed = Some(feed_val);
             cache.last_budget = Some(views::refresh_budget(&ctx));
             cache.last_queue = Some(views::refresh_queue(&ctx));

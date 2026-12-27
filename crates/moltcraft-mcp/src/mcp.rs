@@ -571,7 +571,7 @@ mod tests {
         );
 
         // The window and `moltcraft exec` use the command bus directly.
-        let approved = dispatch(&ctx, Command::QueueApprove { id });
+        let approved = dispatch(&ctx, Command::QueueApprove { id, body: None });
         assert_eq!(approved["status"], "approved");
     }
 

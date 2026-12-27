@@ -187,6 +187,16 @@ impl Store {
         Ok(())
     }
 
+    /// Approve a pending draft if its text is still `body`. One statement, so
+    /// no edit can slip in between the check and the approval.
+    pub fn approve(&self, id: i64, body: &str) -> Result<bool> {
+        let n = self.conn.execute(
+            "UPDATE drafts SET status='approved' WHERE id=?1 AND status='pending' AND body=?2",
+            params![id, body],
+        )?;
+        Ok(n == 1)
+    }
+
     pub fn set_body(&self, id: i64, body: &str) -> Result<()> {
         self.conn.execute(
             "UPDATE drafts SET body=?1 WHERE id=?2 AND status='pending'",

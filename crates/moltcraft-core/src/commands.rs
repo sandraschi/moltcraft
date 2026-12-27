@@ -79,6 +79,10 @@ pub enum Command {
     },
     QueueApprove {
         id: i64,
+        /// The text the person read. If the draft says something else by now,
+        /// it is not approved.
+        #[serde(default)]
+        body: Option<String>,
     },
     QueueReject {
         id: i64,
@@ -294,7 +298,7 @@ fn run(ctx: &Ctx, cmd: Command) -> Result<Value> {
             ctx.store.audit("draft_edit", &format!("id={id}"))?;
             Ok(json!({"id": id}))
         }
-        Command::QueueApprove { id } => {
+        Command::QueueApprove { id, body } => {
             if ctx.killed() {
                 return Err(MoltError::Blocked("kill switch is on".into()));
             }
@@ -305,9 +309,14 @@ fn run(ctx: &Ctx, cmd: Command) -> Result<Value> {
                     d.status.as_str()
                 )));
             }
-            ctx.store.set_status(id, DraftStatus::Approved)?;
+            let read = body.unwrap_or(d.body);
+            if !ctx.store.approve(id, &read)? {
+                return Err(MoltError::Blocked(format!(
+                    "draft {id} has changed since you read it and was not approved; read it again"
+                )));
+            }
             ctx.store.audit("draft_approve", &format!("id={id}"))?;
-            Ok(json!({"id": id, "status": "approved"}))
+            Ok(json!({"id": id, "status": "approved", "body": read}))
         }
         Command::QueueReject { id } => {
             ctx.store.set_status(id, DraftStatus::Rejected)?;

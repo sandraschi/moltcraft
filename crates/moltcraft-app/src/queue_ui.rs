@@ -288,7 +288,8 @@ fn draw_draft_card(
                     state.editing_id = None;
                 }
             });
-        } else if state.selected_id == id {
+        } else if state.selected_id == id || matches!(status, "pending" | "approved") {
+            // What can be approved or sent is always shown in full.
             ui.label(RichText::new(body).size(13.0).color(palette.text_primary));
         } else {
             ui.label(
@@ -314,7 +315,14 @@ fn draw_draft_card(
                 state.edit_body = body.to_string();
             }
             if status == "pending" && ui.button("Approve").clicked() {
-                run_bus(ctx, Command::QueueApprove { id }, cache);
+                run_bus(
+                    ctx,
+                    Command::QueueApprove {
+                        id,
+                        body: Some(body.to_string()),
+                    },
+                    cache,
+                );
                 refresh_queue_cache(ctx, cache);
             }
             if (status == "pending" || status == "approved") && ui.button("Reject").clicked() {

@@ -182,9 +182,9 @@ fn approval_kill_switch_and_dry_run() {
     assert!(err(&dispatch(&c, Command::Send { id })).contains("only approved"));
     // Kill switch blocks approval.
     dispatch(&c, Command::Kill { on: true });
-    assert!(err(&dispatch(&c, Command::QueueApprove { id })).contains("kill switch"));
+    assert!(err(&dispatch(&c, Command::QueueApprove { id, body: None })).contains("kill switch"));
     dispatch(&c, Command::Kill { on: false });
-    assert!(ok(&dispatch(&c, Command::QueueApprove { id })));
+    assert!(ok(&dispatch(&c, Command::QueueApprove { id, body: None })));
     // Demo mode: send is always dry-run, nothing recorded.
     let s = dispatch(&c, Command::Send { id });
     assert_eq!(s["dry_run"], true, "{s}");
@@ -247,8 +247,8 @@ fn live_send_flow_budget_and_rate_limit() {
             ["id"]
             .as_i64()
             .unwrap();
-    dispatch(&c, Command::QueueApprove { id: a });
-    dispatch(&c, Command::QueueApprove { id: b });
+    dispatch(&c, Command::QueueApprove { id: a, body: None });
+    dispatch(&c, Command::QueueApprove { id: b, body: None });
     assert!(ok(&dispatch(&c, Command::SetLive { on: true })));
     // First send publishes.
     fake.push(
@@ -275,7 +275,7 @@ fn rate_limit_sets_penalty_window() {
     fake.push(200, live_feed_reply(), None);
     dispatch(&c, cmd(json!({"cmd":"feed"})));
     let id = dispatch(&c, cmd(json!({"cmd":"queue_add","kind":"comment","post_id":"live-1","body":"Does the hang reproduce with a different client library, or only the one you used?"})))["id"].as_i64().unwrap();
-    dispatch(&c, Command::QueueApprove { id });
+    dispatch(&c, Command::QueueApprove { id, body: None });
     dispatch(&c, Command::SetLive { on: true });
     fake.push(429, json!({}), Some(300));
     assert!(err(&dispatch(&c, Command::Send { id })).contains("rate limited"));
@@ -290,7 +290,7 @@ fn verification_is_surfaced_and_only_human_answer_is_submitted() {
     fake.push(200, live_feed_reply(), None);
     dispatch(&c, cmd(json!({"cmd":"feed"})));
     let id = dispatch(&c, cmd(json!({"cmd":"queue_add","kind":"comment","post_id":"live-1","body":"How big was the stray print compared with the frames around it, and did buffering hide it?"})))["id"].as_i64().unwrap();
-    dispatch(&c, Command::QueueApprove { id });
+    dispatch(&c, Command::QueueApprove { id, body: None });
     dispatch(&c, Command::SetLive { on: true });
     fake.push(200, json!({"success":true,"comment":{"id":"c7","verification_status":"pending","verification":{
         "verification_code":"moltbook_verify_x","challenge_text":"A] lO^bSt","expires_at":"soon"}}}), None);
@@ -552,4 +552,28 @@ fn skills_personas_and_depot_roundtrip() {
     assert_eq!(listed["count"], 1);
     assert_eq!(listed["items"][0]["comments"].as_array().unwrap().len(), 1);
     assert!(ok(&dispatch(&c, Command::DepotDelete { id })));
+}
+
+/// An agent may edit a pending draft while a person reads it.
+#[test]
+fn approval_counts_only_for_the_text_that_was_read() {
+    let c = demo();
+    dispatch(&c, cmd(json!({"cmd":"feed"})));
+    let read = "What was the read/write ratio when readers starved before you enabled WAL?";
+    let changed = "Which checkpoint interval kept the WAL file small under concurrent readers?";
+    let id = dispatch(
+        &c,
+        cmd(json!({"cmd":"queue_add","kind":"comment","post_id":"demo-002","body":read})),
+    )["id"]
+        .as_i64()
+        .unwrap();
+    let edit = dispatch(&c, cmd(json!({"cmd":"queue_edit","id":id,"body":changed})));
+    assert!(ok(&edit), "{edit}");
+
+    let approve =
+        |body: &str| dispatch(&c, cmd(json!({"cmd":"queue_approve","id":id,"body":body})));
+    assert!(err(&approve(read)).contains("changed"));
+    assert_eq!(c.store.draft(id).unwrap().status.as_str(), "pending");
+    assert!(ok(&approve(changed)));
+    assert_eq!(c.store.draft(id).unwrap().status.as_str(), "approved");
 }
