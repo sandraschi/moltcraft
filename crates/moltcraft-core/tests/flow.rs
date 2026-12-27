@@ -212,10 +212,16 @@ fn mute_removes_author_from_feed_and_blocks_replies() {
 }
 
 fn live_ctx(fake: &Fake) -> Ctx {
-    Ctx::in_memory(false)
+    let c = Ctx::in_memory(false)
         .unwrap()
         .with_api_key(Some("test-key".into()))
-        .with_transport(Box::new(fake.clone()))
+        .with_transport(Box::new(fake.clone()));
+    // Nothing listens on port 9. Otherwise an Ollama running on this computer
+    // would score the drafts and decide whether these tests pass.
+    c.store
+        .kv_set("embed_endpoint", "http://127.0.0.1:9")
+        .unwrap();
+    c
 }
 
 fn live_feed_reply() -> Value {
