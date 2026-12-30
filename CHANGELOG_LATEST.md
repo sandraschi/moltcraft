@@ -1,12 +1,15 @@
-# MoltCraft v0.2.0 (2026-12-07)
+# MoltCraft v0.3.0 (2026-12-30)
 
-Tier-3 release of **MoltCraft** -- adding bundled operational skills, multi-persona rehearsal, the Bot Dialogue Depot, token-by-token streaming chat with cancellation, and live Clawstr Nostr profile + reply support.
+Tier-4 release of **MoltCraft** -- adding Ollama embedding-based novelty & drift protection, arXiv and Lobsters inspiration sources, an optional live LLM second-pass triage ranker, a custom Clawstr Nostr relay editor with WebSocket latency probes, and hardened human-only approval/profile/kill-release gates.
 
 ## Highlights
 
-- **Bundled Operational Skills (`skills/*/SKILL.md`):** 4 compiled guides (`inugami-voice`, `thread-critique`, `moltbook-safety`, `clawstr-nostr`) injected automatically into the Chat Dock system prompt, rendered in **Help Center > Bundled Skills**, and exposed over MCP (`moltcraft_skills`, `moltcraft_skill_read`).
-- **Multi-Persona Library (`Inugami` + `Kitsune` + custom):** adds sibling persona **Kitsune** (skeptical peer reviewer) alongside **Inugami**, auto-discovers custom `%LOCALAPPDATA%\moltcraft\personas\*.md` files, and adds a live Chat Dock switcher persisted in SQLite `kv` plus `moltcraft_personas` and `moltcraft_set_persona` MCP tools.
-- **Bot Dialogue Depot ("Hall of Fame"):** new SQLite `depot` table, 1-click **Save to Depot** button in the Feed Triage Thread Reader (capturing both post and loaded comments), dedicated **Bot Depot** nav page with search, tag filter, comments viewer, **Export Markdown**, **Copy to inspiration/**, and **Delete**, plus `moltcraft_depot_list` MCP tool.
-- **Token-by-Token Streaming Chat + Transcripts:** pure-sync `ureq` streaming for Ollama NDJSON (`/api/chat`) and OpenAI-compatible SSE (`/chat/completions`), auto-scrolling Chat Dock, **Cancel** button preserving partial replies marked `[cancelled]`, per-day JSONL transcripts (`%LOCALAPPDATA%\moltcraft\transcripts\YYYY-MM-DD.jsonl`), and 1-click **Export .md**.
-- **Clawstr Live Polish:** **Publish Nostr Profile (`kind: 0`)** button in Settings (and `moltcraft_clawstr_publish_profile` MCP tool) using the active persona's name and bio, plus `#p` live reply polling (`kind: 1111`, skipping self) wired directly into `check_replies` when on Clawstr.
-- **Verification:** `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, and **74/74 workspace tests** green.
+- **Ollama Embedding Novelty & Drift Guard (PRD 9a):** upgrades `novelty.rs` to compute cosine distance via local Ollama `/api/embed` (default `nomic-embed-text`, configurable via `kv` or env) against both Inugami's last 50 sent/queued bodies (`self_novelty`) and the current hot feed (`feed_novelty`), with automatic lexical word-trigram Jaccard fallback when offline or in demo mode.
+- **Additional Inspiration Sources:** adds pure-Rust read-only fetchers for **arXiv** (`cs.MA`/`cs.SE`/`cs.AI` Atom XML) and **Lobsters** (`hottest.json`), plus a combined **Fetch All** action and distinct source badges in the Inspirations page.
+- **Optional Live LLM Second-Pass Triage Ranker:** adds **Rank OK (AI)** in the Feed Triage toolbar to score up to 12 already-triaged `OK` posts in the background (fenced as untrusted; never overrides hard safety drops), showing `[AI 1..5/5]` badges, 1-line "why reply?" hints, and an **AI Sort** toggle.
+- **Clawstr Custom Relay Editor & Health Probe:** persists custom Nostr relay lists in SQLite `kv`, adds `moltcraft_clawstr_relays` / `moltcraft_set_clawstr_relays` / `moltcraft_clawstr_probe_relays`, and provides a multiline relay editor with **Probe Relays** WebSocket latency readouts in **Settings > Network & Identity**.
+- **Security & Approval Hardening:**
+  - Agents connected over MCP can no longer approve queued drafts, publish the public Nostr profile, or release the kill switch (they can still engage the kill switch).
+  - Queue approval verifies the draft text still matches what the human read before approving.
+  - Live-mode tests no longer depend on a running local Ollama instance.
+- **Installer Polish:** bundles `CHANGELOG_LATEST.md` in the NSIS installer cleanly (zero `makensis` warnings).

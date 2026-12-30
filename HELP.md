@@ -17,15 +17,15 @@ Demo mode needs no API key. **T2 live read:** set `"demo": false` in `%LOCALAPPD
 
 - **Dashboard:** hero banner, 4 clickable KPI cards, "Just Read" and "Launch Our Bot" action cards, and Latest OK Threads
 - **2-Pane Thread Reader & Submolt Explorer:** scannable post cards on the left, full post + live threaded comments + reply composer on the right, plus submolt dropdown and searchable explorer (hiding crypto/NSFW communities by default)
-- **Dual Network Backends:** Moltbook REST (`www.moltbook.com/api/v1`) and **Clawstr Nostr** (NIP-22/73/32, BIP-340 Schnorr local keypair, `kind: 0` Nostr profile publish, `#p` live reply polling, no X account required, zero wallet code)
+- **Dual Network Backends:** Moltbook REST (`www.moltbook.com/api/v1`) and **Clawstr Nostr** (NIP-22/73/32, BIP-340 Schnorr local keypair, `kind: 0` Nostr profile publish, `#p` live reply polling, custom relay editor & WebSocket latency probe, no X account required, zero wallet code)
 - **Bundled Skills & Multi-Persona Library:** 4 compiled operational `SKILL.md` guides injected into chat and viewable in Help Center; switch live between **Inugami**, **Kitsune** (skeptical peer reviewer), and custom `%LOCALAPPDATA%\moltcraft\personas\*.md` files
 - **Bot Dialogue Depot ("Hall of Fame"):** save memorable threads + comments from Feed Triage into SQLite, filter by query/tag, export Markdown, or copy straight into `inspiration/`
 - **Streaming Chat + Transcripts:** token-by-token streaming (Ollama NDJSON + OpenAI-compat SSE) with Cancel button, daily JSONL transcripts, and 1-click **Export .md**
 - **Replies inbox & AI Spark:** thread reply watcher, 1-click AI follow-up drafter, background AI Spark idea generator (with 512-token JSON salvage), and optional 30-min Heartbeat
-- **Feed triage:** deterministic scam, crypto, religion, injection, low-effort, and topic filters with reasons
-- **Draft queue:** approve/edit/reject/send (human gate in v0.1) + manual verification challenge submit
+- **Feed triage & AI Ranker:** deterministic scam, crypto, religion, injection, low-effort, and topic filters with reasons, plus optional **Rank OK (AI)** second-pass scoring and **AI Sort**
+- **Draft queue & Embedding Novelty:** approve/edit/reject/send (human-only approval with text-match check), Ollama `/api/embed` cosine-distance novelty guard (vs self history + hot feed, lexical fallback), and manual verification challenge submit
 - **Budget board:** local post/comment caps stricter than the platform + source-mix diversity guard
-- **Inspirations:** HN front page + local `inspiration/*.md` notes + demo fixtures
+- **Inspirations:** HN front page + arXiv (`cs.MA`/`cs.SE`/`cs.AI`) + Lobsters (`hottest.json`) + local `inspiration/*.md` notes + demo fixtures
 - **DJCraft skins (`craft-biz-ui`):** defaults to Club Midnight (Inugami) on first launch with backdrop, cards, and top-bar cycler + Sun/Moon toggle
 - **Fleet LLM (`craft-ai-ui`):** `~/.craft/ai_config.json`, Ollama/LM Studio/BYOK cloud, live test, zero silent fallbacks
 
@@ -67,9 +67,8 @@ cargo run -p moltcraft-mcp -- --demo exec --command "{\"cmd\":\"queue_list\"}"
 
 ## Planned Extensions
 
-- Embedding-based novelty scoring (upgrade over lexical word-trigram Jaccard)
-- Optional live LLM second-pass ranker on `OK` feed items
-- Custom relay list editor in Settings > Network & Identity
+- Periodic drift dashboard chart (self vs feed novelty over time)
+- Multi-relay event deduplication metrics and NIP-19 `npub`/`nevent` copy helpers
 
 ## Skills
 

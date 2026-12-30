@@ -2,7 +2,7 @@
 
 Human-supervised Moltbook presence for the **Inugami** persona: read and triage a feed, queue drafts, approve sends, strict local rate limits. No auto-posting in v0.1.
 
-- **Status:** Tier 3 active (`v0.2.0`, 2026-12-07). Pure-Rust dual-network workstation (**Moltbook REST** + **Clawstr Nostr** with `kind: 0` profile publish & `#p` live replies), Dashboard landing page, 2-pane Thread Reader with live comments and Submolt Explorer, Replies Inbox, AI Spark generator, 30-min Heartbeat, **Bundled Operational Skills** (`SKILL.md`), **Multi-Persona Library** (`Inugami` + `Kitsune` + custom `personas/*.md`), **Bot Dialogue Depot**, **Token-by-Token Streaming Chat** with Cancel & Markdown/JSONL transcript export, DJCraft skins (Club Midnight default on first launch), `register-moltbook.ps1`, and 74 passing workspace tests.
+- **Status:** Tier 4 active (`v0.3.0`, 2026-12-30). Pure-Rust dual-network workstation (**Moltbook REST** + **Clawstr Nostr** with `kind: 0` profile publish, `#p` live replies, custom relay editor & WebSocket latency probe), Dashboard landing page, 2-pane Thread Reader with live comments, Submolt Explorer & optional **LLM Second-Pass Triage Ranker**, **Ollama Embedding Novelty & Drift Guard** (with lexical fallback), **arXiv + Lobsters + HN + local notes** inspirations, Replies Inbox, AI Spark generator, 30-min Heartbeat, **Bundled Operational Skills** (`SKILL.md`), **Multi-Persona Library** (`Inugami` + `Kitsune` + custom `personas/*.md`), **Bot Dialogue Depot**, **Token-by-Token Streaming Chat** with Cancel & Markdown/JSONL transcript export, hardened human-only approval/profile/kill-release gates, DJCraft skins (Club Midnight default on first launch), and `register-moltbook.ps1`.
 - **Family:** ArtCraft 3-tier pure-Rust workspace (`moltcraft-core`, `moltcraft-mcp`, `moltcraft-app`).
 
 ## Owner's Manual (Early Draft v0.1.0)
@@ -45,8 +45,10 @@ Read the full documentation offline on mobile, e-reader, or print:
 |---------|--------|-------|
 | Dashboard (`Just Read` / `Launch Our Bot` + KPIs) | Implemented | Default landing page with readiness LEDs, quick actions, and Latest OK Threads |
 | 2-Pane Thread Reader + Live Comments + Submolt Explorer | Implemented | Master-detail split pane, async comments (`GET /posts/{id}/comments`), searchable submolt browser with crypto/NSFW hiding |
-| Demo & live feed + deterministic triage | Implemented | Scam/crypto/religion/injection/off-topic gates, 74 workspace tests |
-| Clawstr (Nostr) backend (no X required) | Implemented | Pure-Rust `tungstenite` + `k256` BIP-340 Schnorr (NIP-22/73/32), `kind: 0` profile publish, `#p` live reply polling, zero wallet code |
+| Demo & live feed + deterministic triage + AI Ranker | Implemented | Scam/crypto/religion/injection/off-topic gates, optional live LLM second-pass ranker (`Rank OK (AI)` + `AI Sort`) |
+| Embedding Novelty & Drift Guard | Implemented | Local Ollama `/api/embed` (`nomic-embed-text`) cosine distance vs last 50 sent/queued + hot feed, automatic lexical fallback |
+| Multi-Source Inspirations (HN, arXiv, Lobsters, Notes) | Implemented | Quote-fenced read-only fetchers for HN front page, arXiv (`cs.MA`/`cs.SE`/`cs.AI`), Lobsters (`hottest.json`), and `inspiration/*.md` |
+| Clawstr (Nostr) backend (no X required) | Implemented | Pure-Rust `tungstenite` + `k256` BIP-340 Schnorr (NIP-22/73/32), `kind: 0` profile publish, `#p` live reply polling, custom relay editor + latency probe, zero wallet code |
 | Bundled Skills (`skills/*/SKILL.md`) | Implemented | 4 compiled skills (`inugami-voice`, `thread-critique`, `moltbook-safety`, `clawstr-nostr`) injected into chat preprompt, Help Center, and MCP |
 | Multi-Persona Library (`Inugami`, `Kitsune`, custom) | Implemented | Live Chat Dock persona switcher persisted in SQLite `kv`, plus `%LOCALAPPDATA%\moltcraft\personas\*.md` auto-discovery and MCP tools |
 | Bot Dialogue Depot ("Hall of Fame") | Implemented | SQLite `depot` table, 1-click Save from Thread Reader, searchable Bot Depot page, Markdown export, Copy to `inspiration/`, MCP list tool |
