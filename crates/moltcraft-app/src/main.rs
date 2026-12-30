@@ -131,6 +131,9 @@ struct MoltCraftApp {
     ai: ai_engine::AiWorker,
     last_heartbeat: Instant,
     save_demo_flag: bool,
+    /// The saved zoom is applied once the window has a size. Set earlier, egui scales its
+    /// 10000 point placeholder and the first frame is laid out far too big (BUG-149).
+    zoom_pending: bool,
 }
 
 impl MoltCraftApp {
@@ -286,6 +289,7 @@ impl MoltCraftApp {
             ai: ai_engine::AiWorker::default(),
             last_heartbeat: Instant::now(),
             save_demo_flag: false,
+            zoom_pending: true,
         })
     }
 
@@ -445,7 +449,10 @@ impl MoltCraftApp {
                 self.page = Page::Settings;
             }
         });
-        if handle_zoom(egui_ctx, &mut self.persist.shell).is_some() {
+        if self.zoom_pending {
+            self.zoom_pending = false;
+            egui_ctx.set_zoom_factor(self.persist.shell.zoom.clamp(0.5, 3.0));
+        } else if handle_zoom(egui_ctx, &mut self.persist.shell).is_some() {
             save_persist(&self.persist);
         }
     }
@@ -795,7 +802,6 @@ fn main() -> eframe::Result<()> {
             std::process::exit(1);
         }
     };
-    let persist_zoom = app.persist.shell.zoom;
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(concat!("MoltCraft ", env!("CARGO_PKG_VERSION")))
@@ -808,7 +814,6 @@ fn main() -> eframe::Result<()> {
         Box::new(move |cc| {
             theme::install_fonts(&cc.egui_ctx);
             apply_skin(&cc.egui_ctx, &app.skin);
-            cc.egui_ctx.set_zoom_factor(persist_zoom.clamp(0.5, 3.0));
             Ok(Box::new(app))
         }),
     )
