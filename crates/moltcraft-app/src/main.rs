@@ -1,4 +1,5 @@
 //! moltcraft-app L3: egui workstation over moltcraft-core dispatch.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
 #![deny(
     clippy::unwrap_used,
