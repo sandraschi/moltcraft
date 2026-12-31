@@ -2350,7 +2350,7 @@ dependencies = [
 
 [[package]]
 name = "moltcraft-app"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "chrono",
  "craft-ai-ui 0.1.0 (git+https://github.com/sandraschi/aicraft.git?rev=85b5911)",
@@ -2365,7 +2365,7 @@ dependencies = [
 
 [[package]]
 name = "moltcraft-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "chrono",
  "hex",
@@ -2381,7 +2381,7 @@ dependencies = [
 
 [[package]]
 name = "moltcraft-mcp"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "clap",
  "craft-ai-ui 0.1.0 (git+https://github.com/sandraschi/aicraft.git?rev=85b5911)",

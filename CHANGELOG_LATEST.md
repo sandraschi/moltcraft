@@ -1,4 +1,12 @@
-# MoltCraft v0.3.0 (2026-12-30)
+# MoltCraft v0.3.1 (2026-12-31)
+
+- The programs start on a Windows without the Visual C++ runtime. Before, they needed `VCRUNTIME140.dll` and did not start on a fresh Windows.
+- No black console window beside the app.
+- A saved zoom is applied once the window has its size.
+
+---
+
+## MoltCraft v0.3.0 (2026-12-30)
 
 Tier-4 release of **MoltCraft** -- adding Ollama embedding-based novelty & drift protection, arXiv and Lobsters inspiration sources, an optional live LLM second-pass triage ranker, a custom Clawstr Nostr relay editor with WebSocket latency probes, and hardened human-only approval/profile/kill-release gates.
 
