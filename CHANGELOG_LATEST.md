@@ -3,6 +3,8 @@
 - The programs start on a Windows without the Visual C++ runtime. Before, they needed `VCRUNTIME140.dll` and did not start on a fresh Windows.
 - No black console window beside the app.
 - A saved zoom is applied once the window has its size.
+- Dashboard: in a narrow window the badges no longer cover the headings.
+- The uninstaller removes all files it installed.
 
 ---
 

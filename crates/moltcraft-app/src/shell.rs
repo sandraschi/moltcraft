@@ -166,6 +166,56 @@ pub fn pill_badge(ui: &mut egui::Ui, text: &str, accent: Color32, palette: &Skin
         });
 }
 
+/// Width one [`pill_badge`] needs, frame included.
+fn pill_width(ui: &egui::Ui, text: &str) -> f32 {
+    let font = egui::FontId::proportional(11.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, Color32::WHITE);
+    // Inner margin, border and a little for the strong face.
+    galley.size().x + 20.0
+}
+
+/// Badges at the right edge of the current row. `false` when they do not fit there; the
+/// caller then shows them on a line of their own with [`pill_rows`].
+pub fn pills_right(ui: &mut egui::Ui, pills: &[(String, Color32)], palette: &SkinPalette) -> bool {
+    let gap = ui.spacing().item_spacing.x;
+    let need: f32 = pills.iter().map(|(t, _)| pill_width(ui, t) + gap).sum();
+    if need > ui.available_width() {
+        return false;
+    }
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        for (text, accent) in pills.iter().rev() {
+            pill_badge(ui, text, *accent, palette);
+        }
+    });
+    true
+}
+
+/// Badges from the left, with as many rows as the width asks for.
+pub fn pill_rows(ui: &mut egui::Ui, pills: &[(String, Color32)], palette: &SkinPalette) {
+    let gap = ui.spacing().item_spacing.x;
+    let mut rest = pills;
+    while !rest.is_empty() {
+        let mut left = ui.available_width();
+        let fits = rest
+            .iter()
+            .take_while(|(t, _)| {
+                left -= pill_width(ui, t) + gap;
+                left >= 0.0
+            })
+            .count()
+            .max(1);
+        let (row, more) = rest.split_at(fits);
+        ui.horizontal(|ui| {
+            for (text, accent) in row {
+                pill_badge(ui, text, *accent, palette);
+            }
+        });
+        rest = more;
+    }
+}
+
 /// Category colour aligned with the active skin palette.
 pub fn category_color(cat: &str, palette: &SkinPalette) -> Color32 {
     match cat {

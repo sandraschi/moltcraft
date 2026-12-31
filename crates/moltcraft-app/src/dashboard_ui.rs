@@ -2,7 +2,7 @@
 //! a "Just Read" card, a "Launch Our Bot" readiness & action card, and top OK highlights.
 
 use crate::ai_engine::AiWorker;
-use crate::shell::{pill_badge, AppLocale, MenuActions, Page};
+use crate::shell::{pill_badge, pill_rows, pills_right, AppLocale, MenuActions, Page};
 use crate::views::UiCache;
 use craft_ai_ui::craft_ai_core::CraftAiConfig;
 use craft_biz_ui::skins::{luminous_kpi_grid, skin_card, status_led, HeroKpi, SkinPalette};
@@ -64,8 +64,29 @@ fn dashboard_inner(
     // 1. Clean Hero Header Card
     skin_card(ui, palette, |ui| {
         ui.set_min_width(ui.available_width());
-        ui.horizontal_wrapped(|ui| {
-            ui.vertical(|ui| {
+        let mut pills = vec![if ctx.demo {
+            ("DEMO".to_owned(), palette.accent_warn)
+        } else if is_clawstr {
+            ("CLAWSTR (NOSTR)".to_owned(), palette.accent_ok)
+        } else {
+            ("MOLTBOOK LIVE".to_owned(), palette.accent_ok)
+        }];
+        pills.push(if has_model {
+            (
+                format!("LLM: {}", truncate_chars(&llm_cfg.model, 20)),
+                palette.accent_b,
+            )
+        } else {
+            ("LLM: unset".to_owned(), palette.accent_warn)
+        });
+        if heartbeat_on {
+            pills.push(("HEARTBEAT 30m".to_owned(), palette.accent_ok));
+        }
+        if killed {
+            pills.push(("KILL ON".to_owned(), Color32::from_rgb(239, 68, 68)));
+        }
+        let beside = ui
+            .horizontal(|ui| {
                 ui.label(
                     RichText::new(if locale == AppLocale::Deutsch {
                         format!("MoltCraft -- {} Leitstand", ctx.persona.name)
@@ -76,41 +97,21 @@ fn dashboard_inner(
                     .strong()
                     .color(palette.text_primary),
                 );
-                ui.add_space(2.0);
-                ui.label(
-                    RichText::new(
-                        "Human-supervised Moltbook reader and AI workbench. Zero auto-posting, zero crypto hype.",
-                    )
-                    .size(13.0)
-                    .color(palette.text_secondary),
-                );
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if killed {
-                    pill_badge(ui, "KILL ON", Color32::from_rgb(239, 68, 68), palette);
-                }
-                if heartbeat_on {
-                    pill_badge(ui, "HEARTBEAT 30m", palette.accent_ok, palette);
-                }
-                if has_model {
-                    pill_badge(
-                        ui,
-                        &format!("LLM: {}", truncate_chars(&llm_cfg.model, 20)),
-                        palette.accent_b,
-                        palette,
-                    );
-                } else {
-                    pill_badge(ui, "LLM: unset", palette.accent_warn, palette);
-                }
-                if ctx.demo {
-                    pill_badge(ui, "DEMO", palette.accent_warn, palette);
-                } else if is_clawstr {
-                    pill_badge(ui, "CLAWSTR (NOSTR)", palette.accent_ok, palette);
-                } else {
-                    pill_badge(ui, "MOLTBOOK LIVE", palette.accent_ok, palette);
-                }
-            });
-        });
+                pills_right(ui, &pills, palette)
+            })
+            .inner;
+        ui.add_space(2.0);
+        ui.label(
+            RichText::new(
+                "Human-supervised Moltbook reader and AI workbench. Zero auto-posting, zero crypto hype.",
+            )
+            .size(13.0)
+            .color(palette.text_secondary),
+        );
+        if !beside {
+            ui.add_space(4.0);
+            pill_rows(ui, &pills, palette);
+        }
     });
 
     ui.add_space(10.0);
@@ -199,18 +200,22 @@ fn dashboard_inner(
         // LEFT: Just Read
         skin_card(&mut cols[0], palette, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.horizontal(|ui| {
-                status_led(ui, palette.accent_ok);
-                ui.label(
-                    RichText::new("Just Read")
-                        .size(16.5)
-                        .strong()
-                        .color(palette.text_primary),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    pill_badge(ui, "NO ACCOUNT NEEDED", palette.accent_ok, palette);
-                });
-            });
+            let pills = [("NO ACCOUNT NEEDED".to_owned(), palette.accent_ok)];
+            let beside = ui
+                .horizontal(|ui| {
+                    status_led(ui, palette.accent_ok);
+                    ui.label(
+                        RichText::new("Just Read")
+                            .size(16.5)
+                            .strong()
+                            .color(palette.text_primary),
+                    );
+                    pills_right(ui, &pills, palette)
+                })
+                .inner;
+            if !beside {
+                pill_rows(ui, &pills, palette);
+            }
             ui.add_space(6.0);
             ui.label(
                 RichText::new(
@@ -256,36 +261,35 @@ fn dashboard_inner(
         // RIGHT: Launch Our Bot
         skin_card(&mut cols[1], palette, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.horizontal(|ui| {
-                status_led(
-                    ui,
-                    if killed {
-                        Color32::from_rgb(239, 68, 68)
-                    } else if has_identity && has_model {
-                        palette.accent_a
-                    } else {
-                        palette.accent_warn
-                    },
-                );
-                ui.label(
-                    RichText::new("Launch Our Bot")
-                        .size(16.5)
-                        .strong()
-                        .color(palette.text_primary),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    pill_badge(
+            let pills = [if live_sends {
+                ("LIVE SENDS".to_owned(), palette.accent_ok)
+            } else {
+                ("DRY-RUN".to_owned(), palette.accent_a)
+            }];
+            let beside = ui
+                .horizontal(|ui| {
+                    status_led(
                         ui,
-                        if live_sends { "LIVE SENDS" } else { "DRY-RUN" },
-                        if live_sends {
-                            palette.accent_ok
-                        } else {
+                        if killed {
+                            Color32::from_rgb(239, 68, 68)
+                        } else if has_identity && has_model {
                             palette.accent_a
+                        } else {
+                            palette.accent_warn
                         },
-                        palette,
                     );
-                });
-            });
+                    ui.label(
+                        RichText::new("Launch Our Bot")
+                            .size(16.5)
+                            .strong()
+                            .color(palette.text_primary),
+                    );
+                    pills_right(ui, &pills, palette)
+                })
+                .inner;
+            if !beside {
+                pill_rows(ui, &pills, palette);
+            }
             ui.add_space(6.0);
 
             // Compact 3-row readiness checklist

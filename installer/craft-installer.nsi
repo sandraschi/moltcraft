@@ -89,6 +89,7 @@ Section Uninstall
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\HELP.md"
   Delete "$INSTDIR\CHANGELOG.md"
+  Delete "$INSTDIR\CHANGELOG_LATEST.md"
   Delete "$INSTDIR\uninst.exe"
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "${UNINST_KEY}"
